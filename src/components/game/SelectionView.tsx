@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo } from 'react';
 import {
   ArrowRight,
   ArrowLeft,
@@ -6,38 +6,54 @@ import {
   Search,
   AlertCircle,
   Sparkles,
-  Check,
   BookOpen,
+  Shuffle,
+  Layers,
+  RefreshCw,
   Lock,
-  Loader2,
-  ShieldCheck,
+  RotateCcw,
+  Undo2,
+  X,
 } from 'lucide-react';
 import { Category, CompetitionConfig, Team } from '../../types';
 import { getBespokeCategoryImage, resolveCategoryImage } from '../../lib/assets';
 import { BrandIcon } from '../ui/BrandIcon';
 import { DIFFICULTY_LABELS } from '../../constants';
+import {
+  ConsumedMap,
+  getApprovedQuestions,
+  getCategoryFreshStats,
+  pickSmartRandomCategories,
+  THREE_THIRTEEN_CARDS_PER_CATEGORY,
+  THREE_THIRTEEN_CATEGORIES_PER_TEAM,
+} from '../../services/questionHistoryService';
+
+export interface DraftSelectionResult {
+  orderedCategoryIds: string[];
+  teamCategoryMap: Record<string, string[]>;
+}
+
+interface DraftPick {
+  teamId: string;
+  categoryId: string;
+}
 
 interface SelectionViewProps {
   teams: Team[];
   categories: Category[];
   competitionConfig: CompetitionConfig;
-  reservedCategoryMap?: Record<string, string>;
-  lockedTeamIds?: string[];
-  onUpdateTeams: (teams: Team[]) => void;
-  onLockTeamCategories: (teamIndex: number, requiredCountOverride?: number) => Promise<void>;
+  consumedMap: ConsumedMap;
+  initialSelectedCategoryIds?: string[];
   onBackToSetup: () => void;
-  onConfirmAndStart: () => void;
+  onConfirmAndStart: (result: DraftSelectionResult) => Promise<void> | void;
   playSound?: (type: 'click' | 'correct' | 'wrong' | 'turnSwitch') => void;
 }
 
 export const SelectionView: React.FC<SelectionViewProps> = ({
   teams,
   categories,
-  competitionConfig,
-  reservedCategoryMap = {},
-  lockedTeamIds = [],
-  onUpdateTeams,
-  onLockTeamCategories,
+  consumedMap,
+  initialSelectedCategoryIds = [],
   onBackToSetup,
   onConfirmAndStart,
   playSound,
@@ -46,97 +62,109 @@ export const SelectionView: React.FC<SelectionViewProps> = ({
     () =>
       categories.filter((c) => {
         if (c.isActive === false) return false;
-        const approvedQs = (c.questions || []).filter((q) => !q.reviewStatus || q.reviewStatus === 'approved');
-        return approvedQs.length > 0;
+        return getApprovedQuestions(c).length > 0;
       }),
     [categories]
   );
 
-  const configuredPerTeam = Math.max(1, competitionConfig.categoriesPerTeam || 3);
-  const maxFairPerTeam =
-    activeCategories.length > 0
-      ? Math.max(1, Math.floor(activeCategories.length / Math.max(1, teams.length)))
-      : configuredPerTeam;
-  const requiredPerTeam = Math.min(configuredPerTeam, maxFairPerTeam);
-  const hasReducedQuota =
-    activeCategories.length > 0 && activeCategories.length < teams.length * configuredPerTeam;
+  const teamCount = Math.max(1, teams.length);
+  // 3 categories per team (3 + 3 = 6 total), gracefully adapting if fewer than 6 active categories exist in DB
+  const picksPerTeam = useMemo(() => {
+    if (activeCategories.length === 0) return THREE_THIRTEEN_CATEGORIES_PER_TEAM;
+    return Math.max(
+      1,
+      Math.min(THREE_THIRTEEN_CATEGORIES_PER_TEAM, Math.floor(activeCategories.length / teamCount))
+    );
+  }, [activeCategories.length, teamCount]);
 
-  const isTeamLocked = (team: Team, idx: number) =>
-    Boolean(team.categoriesLocked) || lockedTeamIds.includes(team.id || `team-${idx + 1}`);
+  const totalRequiredCategories = Math.min(activeCategories.length, picksPerTeam * teamCount);
 
-  const firstUnlockedIdx = useMemo(() => {
-    const idx = teams.findIndex((t, i) => !isTeamLocked(t, i));
-    return idx === -1 ? Math.max(0, teams.length - 1) : idx;
-  }, [teams, lockedTeamIds]);
+  const [draftPicks, setDraftPicks] = useState<DraftPick[]>(() => {
+    const validIds = new Set(activeCategories.map((c) => c.id));
+    const seeded: DraftPick[] = [];
+    const used = new Set<string>();
 
-  const allTeamsLocked = useMemo(
-    () => teams.length > 0 && teams.every((t, i) => isTeamLocked(t, i) && (t.selectedCategories || []).length >= requiredPerTeam),
-    [teams, lockedTeamIds, requiredPerTeam]
-  );
+    // First try to restore from each team's saved selections in alternating order
+    const maxLen = Math.max(...teams.map((t) => (t.selectedCategories || []).length), 0);
+    for (let round = 0; round < Math.min(picksPerTeam, maxLen); round++) {
+      for (const t of teams) {
+        const cid = (t.selectedCategories || [])[round];
+        if (cid && validIds.has(cid) && !used.has(cid)) {
+          used.add(cid);
+          seeded.push({ teamId: t.id, categoryId: cid });
+        }
+      }
+    }
 
-  const [activeTeamIndex, setActiveTeamIndex] = useState<number>(firstUnlockedIdx);
+    if (seeded.length > 0) return seeded.slice(0, totalRequiredCategories);
+
+    // Fallback: restore from initialSelectedCategoryIds alternating across teams
+    const fallback: DraftPick[] = [];
+    for (const cid of initialSelectedCategoryIds) {
+      if (!validIds.has(cid) || used.has(cid) || fallback.length >= totalRequiredCategories) continue;
+      used.add(cid);
+      const t = teams[fallback.length % teamCount];
+      if (t) fallback.push({ teamId: t.id, categoryId: cid });
+    }
+    return fallback;
+  });
+
   const [selectedGroup, setSelectedGroup] = useState<string>('الكل');
   const [searchTerm, setSearchTerm] = useState('');
-  const [isReviewing, setIsReviewing] = useState<boolean>(allTeamsLocked);
-  const [lockingTeam, setLockingTeam] = useState(false);
   const [selectionError, setSelectionError] = useState<string | null>(null);
+  const [starting, setStarting] = useState(false);
 
-  // Keep activeTeamIndex aligned with database lock state after reloads/hydrations
-  useEffect(() => {
-    if (allTeamsLocked) {
-      setIsReviewing(true);
-      return;
+  // Map categoryId -> owning team
+  const ownerByCategoryId = useMemo(() => {
+    const map: Record<string, Team> = {};
+    for (const pick of draftPicks) {
+      const team = teams.find((t) => t.id === pick.teamId);
+      if (team) map[pick.categoryId] = team;
     }
-    if (teams[activeTeamIndex] && isTeamLocked(teams[activeTeamIndex], activeTeamIndex)) {
-      setActiveTeamIndex(firstUnlockedIdx);
+    return map;
+  }, [draftPicks, teams]);
+
+  // Group picked categories per team
+  const picksByTeamId = useMemo(() => {
+    const map: Record<string, string[]> = {};
+    for (const t of teams) map[t.id] = [];
+    for (const pick of draftPicks) {
+      if (!map[pick.teamId]) map[pick.teamId] = [];
+      map[pick.teamId].push(pick.categoryId);
     }
-  }, [allTeamsLocked, firstUnlockedIdx, teams, activeTeamIndex]);
+    return map;
+  }, [draftPicks, teams]);
+
+  // Determine which team's turn it is in Alternating Draft Mode (lowest count picks next, tie breaks by team order)
+  const isDraftComplete =
+    totalRequiredCategories > 0 && draftPicks.length >= totalRequiredCategories;
+
+  const activeDraftTeam = useMemo(() => {
+    if (isDraftComplete || teams.length === 0) return null;
+    let bestTeam: Team | null = null;
+    let minCount = Infinity;
+    for (const t of teams) {
+      const count = (picksByTeamId[t.id] || []).length;
+      if (count < picksPerTeam && count < minCount) {
+        minCount = count;
+        bestTeam = t;
+      }
+    }
+    return bestTeam;
+  }, [isDraftComplete, teams, picksByTeamId, picksPerTeam]);
+
+  const activeDraftTeamPickNumber = activeDraftTeam
+    ? (picksByTeamId[activeDraftTeam.id]?.length || 0) + 1
+    : picksPerTeam;
 
   const groups = useMemo(() => {
     const unique = Array.from(new Set(activeCategories.map((c) => c.group || 'عام')));
     return ['الكل', ...unique];
   }, [activeCategories]);
 
-  // Build authoritative map of categories reserved by OTHER locked teams
-  const reservedByOtherTeam = useMemo(() => {
-    const map: Record<string, { teamId: string; teamName: string; teamIndex: number }> = {};
-    const currentTeamId = teams[activeTeamIndex]?.id || `team-${activeTeamIndex + 1}`;
-
-    // From reservedCategoryMap persisted in DB
-    Object.entries<string>(reservedCategoryMap).forEach(([catId, ownerId]) => {
-      if (ownerId && ownerId !== currentTeamId) {
-        const ownerIdx = teams.findIndex((t, i) => (t.id || `team-${i + 1}`) === ownerId);
-        const ownerTeam = ownerIdx >= 0 ? teams[ownerIdx] : undefined;
-        map[catId] = {
-          teamId: ownerId,
-          teamName: ownerTeam?.name || 'الفريق الأول',
-          teamIndex: ownerIdx >= 0 ? ownerIdx : 0,
-        };
-      }
-    });
-
-    // Also from any locked team's selectedCategories directly
-    teams.forEach((t, idx) => {
-      const tId = t.id || `team-${idx + 1}`;
-      if (tId !== currentTeamId && isTeamLocked(t, idx)) {
-        (t.selectedCategories || []).forEach((catId) => {
-          if (!map[catId]) {
-            map[catId] = {
-              teamId: tId,
-              teamName: t.name,
-              teamIndex: idx,
-            };
-          }
-        });
-      }
-    });
-
-    return map;
-  }, [reservedCategoryMap, teams, activeTeamIndex, lockedTeamIds]);
-
   const filteredCategories = useMemo(() => {
     const term = searchTerm.trim().toLowerCase();
-    const list = activeCategories.filter((c) => {
+    return activeCategories.filter((c) => {
       const matchGroup = selectedGroup === 'الكل' || (c.group || 'عام') === selectedGroup;
       const matchSearch =
         !term ||
@@ -144,238 +172,336 @@ export const SelectionView: React.FC<SelectionViewProps> = ({
         (c.description || '').toLowerCase().includes(term);
       return matchGroup && matchSearch;
     });
+  }, [activeCategories, selectedGroup, searchTerm]);
 
-    // Place available (unreserved) categories first, and reserved disabled categories afterwards
-    return [...list].sort((a, b) => {
-      const aReserved = Boolean(reservedByOtherTeam[a.id]) ? 1 : 0;
-      const bReserved = Boolean(reservedByOtherTeam[b.id]) ? 1 : 0;
-      return aReserved - bReserved;
-    });
-  }, [activeCategories, selectedGroup, searchTerm, reservedByOtherTeam]);
+  const totalBoardQuestionsEstimate = useMemo(() => {
+    return draftPicks.reduce((sum, pick) => {
+      const cat = activeCategories.find((c) => c.id === pick.categoryId);
+      if (!cat) return sum;
+      return sum + Math.min(THREE_THIRTEEN_CARDS_PER_CATEGORY, getApprovedQuestions(cat).length);
+    }, 0);
+  }, [draftPicks, activeCategories]);
 
-  const currentTeam = teams[activeTeamIndex] || teams[0];
-  const currentTeamLocked = currentTeam ? isTeamLocked(currentTeam, activeTeamIndex) : false;
-  const currentSelectedCount = (currentTeam?.selectedCategories || []).length;
-  const currentTeamComplete = currentSelectedCount === requiredPerTeam;
-
-  const availableUnreservedCount = useMemo(
-    () => activeCategories.filter((c) => !reservedByOtherTeam[c.id]).length,
-    [activeCategories, reservedByOtherTeam]
-  );
-
-  const handleToggleCategory = (catId: string) => {
-    if (!currentTeam || currentTeamLocked || lockingTeam) return;
+  const handlePickCategory = (catId: string) => {
+    if (starting) return;
     setSelectionError(null);
 
-    // Hard guard: prevent selecting any category reserved by another team
-    if (reservedByOtherTeam[catId]) {
+    const existingOwner = ownerByCategoryId[catId];
+    if (existingOwner) {
       playSound?.('wrong');
-      const owner = reservedByOtherTeam[catId];
       setSelectionError(
-        owner.teamIndex === 0
-          ? 'هذا القسم تم الاختيار بواسطة الفريق الأول ولا يمكن اختياره مرة أخرى.'
-          : `هذا القسم محجوز مسبقاً بواسطة ${owner.teamName}.`
+        `هذا القسم محجوز حصرياً لـ «${existingOwner.name}» ولا يمكن تكراره أو اختياره للفريق الآخر.`
       );
       return;
     }
 
-    const currentSelected = currentTeam.selectedCategories || [];
-    const alreadyPicked = currentSelected.includes(catId);
-
-    if (alreadyPicked) {
-      playSound?.('click');
-      const next = [...teams];
-      next[activeTeamIndex] = {
-        ...currentTeam,
-        selectedCategories: currentSelected.filter((id) => id !== catId),
-      };
-      onUpdateTeams(next);
-      return;
-    }
-
-    if (currentSelected.length >= requiredPerTeam) {
+    if (isDraftComplete || !activeDraftTeam) {
       playSound?.('wrong');
-      setSelectionError(`الحد الأقصى المسموح به لهذا الفريق هو ${requiredPerTeam} أقسام فقط.`);
+      setSelectionError(
+        `اكتمل اختيار جميع الأقسام الـ ${totalRequiredCategories}. يمكنك التراجع عن آخر اختيار أو بدء المسابقة.`
+      );
       return;
     }
 
     playSound?.('correct');
-    const updatedSelected = [...currentSelected, catId];
-    const next = [...teams];
-    next[activeTeamIndex] = {
-      ...currentTeam,
-      selectedCategories: updatedSelected,
-    };
-    onUpdateTeams(next);
+    setDraftPicks((prev) => [...prev, { teamId: activeDraftTeam.id, categoryId: catId }]);
   };
 
-  const handleConfirmCurrentTeam = async () => {
-    if (!currentTeam || currentTeamLocked || !currentTeamComplete || lockingTeam) {
-      if (!currentTeamComplete) {
-        playSound?.('wrong');
-        setSelectionError(`يجب اختيار ${requiredPerTeam} أقسام مكتملة لـ ${currentTeam?.name} قبل الاعتماد.`);
-      }
+  const handleUndoLastPick = () => {
+    if (starting || draftPicks.length === 0) return;
+    playSound?.('click');
+    setSelectionError(null);
+    setDraftPicks((prev) => prev.slice(0, -1));
+  };
+
+  const handleRemoveSpecificPick = (catId: string) => {
+    if (starting) return;
+    playSound?.('click');
+    setSelectionError(null);
+    setDraftPicks((prev) => prev.filter((p) => p.categoryId !== catId));
+  };
+
+  const handleResetDraft = () => {
+    if (starting || draftPicks.length === 0) return;
+    playSound?.('click');
+    setSelectionError(null);
+    setDraftPicks([]);
+  };
+
+  const handleSmartAutoDraft = () => {
+    if (starting || activeCategories.length === 0) return;
+    setSelectionError(null);
+    playSound?.('turnSwitch');
+
+    const pickedIds = pickSmartRandomCategories(
+      activeCategories,
+      consumedMap,
+      totalRequiredCategories
+    );
+
+    const nextPicks: DraftPick[] = pickedIds.map((catId, idx) => ({
+      teamId: teams[idx % teamCount].id,
+      categoryId: catId,
+    }));
+    setDraftPicks(nextPicks);
+  };
+
+  const handleStartRound = async () => {
+    if (!isDraftComplete || starting) {
+      playSound?.('wrong');
+      setSelectionError(
+        `لا يمكن بدء المسابقة قبل اكتمال اختيار جميع الأقسام (${totalRequiredCategories} أقسام — ${picksPerTeam} لكل فريق).`
+      );
       return;
     }
 
+    setStarting(true);
     setSelectionError(null);
-    setLockingTeam(true);
     try {
-      await onLockTeamCategories(activeTeamIndex, requiredPerTeam);
-      const nextIdx = activeTeamIndex + 1;
-      if (nextIdx < teams.length) {
-        playSound?.('turnSwitch');
-        setActiveTeamIndex(nextIdx);
-        setSelectedGroup('الكل');
-        setSearchTerm('');
-      } else {
-        playSound?.('correct');
-        setIsReviewing(true);
+      playSound?.('correct');
+      // Group board columns cleanly: Team 1's 3 categories followed by Team 2's 3 categories
+      const orderedCategoryIds: string[] = [];
+      const teamCategoryMap: Record<string, string[]> = {};
+      for (const t of teams) {
+        const tCats = (picksByTeamId[t.id] || []).slice(0, picksPerTeam);
+        teamCategoryMap[t.id] = tCats;
+        orderedCategoryIds.push(...tCats);
       }
+
+      await onConfirmAndStart({
+        orderedCategoryIds,
+        teamCategoryMap,
+      });
     } catch (err: any) {
       playSound?.('wrong');
-      setSelectionError(err?.message || 'تعذر حفظ واعتماد اختيارات الفريق. يرجى المحاولة مجدداً.');
+      setSelectionError(err?.message || 'تعذر تجهيز لوحة الأسئلة. يرجى المحاولة مجدداً.');
     } finally {
-      setLockingTeam(false);
+      setStarting(false);
     }
   };
 
+  const progressPct = Math.min(
+    100,
+    Math.round((draftPicks.length / Math.max(1, totalRequiredCategories)) * 100)
+  );
+
   return (
-    <div className="max-w-6xl mx-auto space-y-8 pb-16">
+    <div className="max-w-7xl mx-auto space-y-6 pb-16">
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="text-right">
           <p className="text-xs font-bold text-[#9B7729]">
-            الخطوة ٢ من ٣ • اختيار الأقسام الثقافية (حجز حصري لكل فريق)
+            الخطوة ٢ من ٣ • نظام الدرافت المتناوب لاختيار الأقسام ({picksPerTeam} + {picksPerTeam})
           </p>
-          <h1 className="font-display font-extrabold text-3xl text-[#0B192C] mt-1">
-            {isReviewing
-              ? 'مراجعة واعتماد أقسام الفريقين'
-              : `اختيارات ${currentTeam?.name} (${currentSelectedCount} / ${requiredPerTeam})`}
+          <h1 className="font-display font-extrabold text-2xl sm:text-3xl text-[#0B192C] mt-1">
+            اختيار {totalRequiredCategories} أقسام بدون تكرار ({draftPicks.length} / {totalRequiredCategories})
           </h1>
           <p className="text-sm text-slate-600 mt-1">
-            يختار كل فريق {requiredPerTeam} أقسام خاصة به دون تكرار؛ وبمجرد اعتماد الفريق الأول يتم حجز أقسامه في قاعدة البيانات تلقائياً.
+            يختار كل فريق <strong>{picksPerTeam} أقسام</strong> بالتناوب ويُقفل كل قسم فور حجزه، لتتشكل لوحة من{' '}
+            <strong>{totalRequiredCategories} أقسام × 6 أسئلة = {totalRequiredCategories * 6} سؤالاً</strong>{' '}
+            دون تكرار من بنك المعلومات.
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => {
-            playSound?.('click');
-            onBackToSetup();
-          }}
-          className="px-4 py-2.5 bg-white border border-[#E6DFD1] hover:bg-[#F3EFE6] text-[#0B192C] font-bold text-xs rounded-xl flex items-center gap-2 cursor-pointer"
-        >
-          <ArrowRight className="w-4 h-4" />
-          <span>تعديل أسماء الفرق</span>
-        </button>
+        <div className="flex items-center gap-2 flex-wrap">
+          <button
+            type="button"
+            onClick={handleSmartAutoDraft}
+            disabled={starting || activeCategories.length === 0}
+            className="px-4 py-2.5 bg-[#0B192C] hover:bg-[#13253E] text-[#D9B768] font-bold text-xs rounded-xl flex items-center gap-2 cursor-pointer shadow-sm"
+          >
+            <Shuffle className="w-4 h-4" />
+            <span>درافت تلقائي ({totalRequiredCategories} أقسام)</span>
+          </button>
+
+          {draftPicks.length > 0 && (
+            <>
+              <button
+                type="button"
+                onClick={handleUndoLastPick}
+                disabled={starting}
+                className="px-3.5 py-2.5 bg-white border border-[#E6DFD1] hover:bg-[#F3EFE6] text-[#0B192C] font-bold text-xs rounded-xl flex items-center gap-1.5 cursor-pointer"
+              >
+                <Undo2 className="w-4 h-4 text-[#9B7729]" />
+                <span>تراجع</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleResetDraft}
+                disabled={starting}
+                className="px-3.5 py-2.5 bg-white border border-[#E6DFD1] hover:bg-rose-50 hover:border-rose-200 text-slate-600 hover:text-rose-700 font-bold text-xs rounded-xl flex items-center gap-1.5 cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>إعادة</span>
+              </button>
+            </>
+          )}
+
+          <button
+            type="button"
+            onClick={() => {
+              playSound?.('click');
+              onBackToSetup();
+            }}
+            className="px-4 py-2.5 bg-white border border-[#E6DFD1] hover:bg-[#F3EFE6] text-[#0B192C] font-bold text-xs rounded-xl flex items-center gap-2 cursor-pointer"
+          >
+            <ArrowRight className="w-4 h-4" />
+            <span>تعديل الفرق</span>
+          </button>
+        </div>
       </div>
 
-      {/* Sequential Teams Lock Progress Header */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        {teams.map((team, idx) => {
-          const pickedIds = team.selectedCategories || [];
-          const locked = isTeamLocked(team, idx);
-          const isCurrent = activeTeamIndex === idx && !isReviewing;
-          const isWaitingForPrevious = idx > 0 && !locked && !isTeamLocked(teams[idx - 1], idx - 1);
-          const progressPct = Math.min(100, Math.round((pickedIds.length / requiredPerTeam) * 100));
+      {/* Live Alternating Draft Turn Banner + Team Draft Panels */}
+      <div className="rounded-3xl bg-[#0B192C] text-white border border-[#C9A24D]/45 p-5 sm:p-6 space-y-5 shadow-xl text-right">
+        {/* Top Turn Indicator Strip */}
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          {isDraftComplete ? (
+            <div className="flex items-center gap-3">
+              <div className="w-11 h-11 rounded-2xl bg-emerald-500/20 border border-emerald-400/60 text-emerald-300 flex items-center justify-center shrink-0">
+                <CheckCircle2 className="w-6 h-6" />
+              </div>
+              <div>
+                <div className="text-xs font-bold text-emerald-300">اكتمل الدرافت بنجاح</div>
+                <div className="font-display font-extrabold text-lg sm:text-xl text-white">
+                  تم حجز جميع الأقسام الـ {totalRequiredCategories} ({picksPerTeam} لكل فريق) — جاهز لبدء المسابقة!
+                </div>
+              </div>
+            </div>
+          ) : activeDraftTeam ? (
+            <div className="flex items-center gap-3.5">
+              <div
+                className="w-12 h-12 rounded-2xl text-white font-display font-extrabold text-xl flex items-center justify-center shrink-0 ring-2 ring-[#C9A24D] shadow-[0_0_20px_rgba(201,162,77,0.45)]"
+                style={{ backgroundColor: activeDraftTeam.color || '#0F766E' }}
+              >
+                {activeDraftTeam.name.charAt(0)}
+              </div>
+              <div>
+                <div className="flex items-center gap-2">
+                  <span className="inline-block w-2.5 h-2.5 rounded-full bg-[#C9A24D] animate-pulse" />
+                  <span className="text-xs font-bold text-[#D9B768]">الدور الحالي في الدرافت المتناوب</span>
+                </div>
+                <div className="font-display font-extrabold text-lg sm:text-2xl text-white mt-0.5">
+                  دور <span className="text-[#D9B768]">{activeDraftTeam.name}</span> لاختيار القسم (
+                  {activeDraftTeamPickNumber} من {picksPerTeam})
+                </div>
+              </div>
+            </div>
+          ) : null}
 
-          return (
-            <div
-              key={team.id}
-              className={`p-5 rounded-2xl border text-right transition-all ${
-                isCurrent
-                  ? 'bg-[#0B192C] text-white border-[#C9A24D] shadow-lg'
-                  : locked
-                    ? 'bg-emerald-50/70 text-[#0B192C] border-emerald-300'
-                    : 'bg-white text-[#0B192C] border-[#E6DFD1] opacity-75'
-              }`}
-            >
-              <div className="flex items-center justify-between gap-3">
-                <div className="flex items-center gap-3">
-                  <span
-                    className="w-10 h-10 rounded-xl text-white font-bold flex items-center justify-center shrink-0 border border-white/20"
-                    style={{ backgroundColor: team.color || '#0B192C' }}
-                  >
-                    {locked ? <Lock className="w-4 h-4" /> : idx + 1}
-                  </span>
-                  <div>
-                    <div className="font-display font-bold text-lg">{team.name}</div>
-                    <div
-                      className={`text-xs font-semibold ${
-                        isCurrent ? 'text-[#D9B768]' : locked ? 'text-emerald-700' : 'text-slate-500'
-                      }`}
+          <div className="flex items-center gap-2.5">
+            <span className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#13253E] border border-[#C9A24D]/40 text-[#D9B768] text-xs font-bold tabular-nums">
+              <Layers className="w-4 h-4" />
+              <span>
+                {draftPicks.length} / {totalRequiredCategories} أقسام • {totalBoardQuestionsEstimate} سؤالاً
+              </span>
+            </span>
+          </div>
+        </div>
+
+        {/* Team Draft Buckets (3 slots per team) */}
+        <div className={`grid grid-cols-1 ${teams.length >= 2 ? 'md:grid-cols-2' : ''} gap-4`}>
+          {teams.map((team, tIdx) => {
+            const teamPicks = picksByTeamId[team.id] || [];
+            const isPickingNow = activeDraftTeam?.id === team.id;
+            const teamDone = teamPicks.length >= picksPerTeam;
+            const teamColor = team.color || (tIdx === 0 ? '#0F766E' : '#9B7729');
+
+            return (
+              <div
+                key={team.id}
+                className={`rounded-2xl p-4 border transition-all space-y-3 ${
+                  isPickingNow
+                    ? 'bg-[#13253E] border-[#C9A24D] ring-2 ring-[#C9A24D]/45 shadow-[0_0_24px_rgba(201,162,77,0.22)]'
+                    : teamDone
+                      ? 'bg-white/8 border-emerald-400/40'
+                      : 'bg-white/5 border-white/15'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span
+                      className="w-8 h-8 rounded-xl text-white font-display font-extrabold text-sm flex items-center justify-center shrink-0 border border-white/25"
+                      style={{ backgroundColor: teamColor }}
                     >
-                      {locked
-                        ? 'تم اعتماد الاختيارات وحجز الأقسام في قاعدة البيانات'
-                        : isCurrent
-                          ? 'جاري اختيار الأقسام لهذا الفريق الآن'
-                          : isWaitingForPrevious
-                            ? `بانتظار اعتماد اختيارات ${teams[idx - 1]?.name}`
-                            : 'جاهز للاختيار'}
+                      {tIdx + 1}
+                    </span>
+                    <div className="min-w-0">
+                      <div className="font-display font-extrabold text-sm sm:text-base text-white truncate">
+                        {team.name}
+                      </div>
+                      <div className="text-[11px] font-bold text-slate-300">
+                        {isPickingNow ? (
+                          <span className="text-[#D9B768]">يختار الآن القسم رقم {activeDraftTeamPickNumber}</span>
+                        ) : teamDone ? (
+                          <span className="text-emerald-300">اكتملت اختيارات الفريق ✓</span>
+                        ) : (
+                          <span>في انتظار دوره بالتناوب</span>
+                        )}
+                      </div>
                     </div>
                   </div>
-                </div>
-
-                <div className="text-left">
-                  <span
-                    className={`inline-flex items-center gap-1 text-xs font-bold ${
-                      locked ? 'text-emerald-700' : isCurrent ? 'text-[#D9B768]' : 'text-slate-600'
-                    }`}
-                  >
-                    {locked && <CheckCircle2 className="w-4 h-4" />}
-                    <span className="tabular-nums">
-                      {pickedIds.length} / {requiredPerTeam}
-                    </span>
+                  <span className="px-2.5 py-1 rounded-lg bg-black/25 text-xs font-mono font-extrabold text-[#D9B768] tabular-nums shrink-0">
+                    {teamPicks.length} / {picksPerTeam}
                   </span>
                 </div>
-              </div>
 
-              <div className="mt-3 h-2 rounded-full bg-slate-200/40 overflow-hidden border border-black/5">
-                <div
-                  className="h-full transition-all duration-300"
-                  style={{
-                    width: `${progressPct}%`,
-                    backgroundColor: locked ? '#0F766E' : '#C9A24D',
-                  }}
-                />
-              </div>
-
-              {pickedIds.length > 0 && (
-                <div className="mt-3 flex flex-wrap gap-1.5">
-                  {pickedIds.map((cid) => {
-                    const cat = categories.find((c) => c.id === cid);
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  {Array.from({ length: picksPerTeam }).map((_, sIdx) => {
+                    const cid = teamPicks[sIdx];
+                    const cat = cid ? activeCategories.find((c) => c.id === cid) : null;
                     return (
-                      <span
-                        key={cid}
-                        className={`text-[11px] font-semibold px-2.5 py-1 rounded-lg border inline-flex items-center gap-1 ${
-                          isCurrent
-                            ? 'bg-white/10 border-white/15 text-white'
-                            : locked
-                              ? 'bg-white border-emerald-200 text-emerald-900'
-                              : 'bg-[#FAF7F2] border-[#E6DFD1] text-[#0B192C]'
+                      <div
+                        key={sIdx}
+                        className={`px-2.5 py-2 rounded-xl border flex items-center justify-between gap-1.5 text-xs ${
+                          cat
+                            ? 'bg-[#0B192C]/85 border-[#C9A24D]/60 text-white'
+                            : 'bg-white/5 border-dashed border-white/15 text-slate-400'
                         }`}
                       >
-                        {locked && <Lock className="w-3 h-3 text-emerald-600" />}
-                        <span>{cat?.name || cid}</span>
-                      </span>
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span
+                            className="w-5 h-5 rounded-md text-[10px] font-mono font-extrabold flex items-center justify-center shrink-0"
+                            style={{
+                              backgroundColor: cat ? teamColor : 'rgba(255,255,255,0.08)',
+                              color: cat ? '#FFFFFF' : '#94A3B8',
+                            }}
+                          >
+                            {sIdx + 1}
+                          </span>
+                          <span className="font-bold truncate">
+                            {cat ? cat.name : `القسم ${sIdx + 1}`}
+                          </span>
+                        </div>
+                        {cat && (
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveSpecificPick(cat.id)}
+                            className="text-slate-400 hover:text-rose-300 cursor-pointer shrink-0 p-0.5"
+                            title="إلغاء حجز هذا القسم"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
                     );
                   })}
                 </div>
-              )}
-            </div>
-          );
-        })}
-      </div>
-
-      {hasReducedQuota && (
-        <div className="p-4 rounded-2xl bg-[#F7F1DF] border border-[#C9A24D]/50 text-[#0B192C] text-xs font-bold flex items-center gap-2.5 text-right">
-          <AlertCircle className="w-4 h-4 text-[#9B7729] shrink-0" />
-          <span>
-            عدد الأقسام النشطة حالياً ({activeCategories.length}) أقل من المطلوب ({teams.length * configuredPerTeam})؛ تم ضبط الحصة تلقائياً إلى ({requiredPerTeam}) قسم لكل فريق لضمان توزيع عادل دون تكرار.
-          </span>
+              </div>
+            );
+          })}
         </div>
-      )}
+
+        {/* Draft Completion Progress Bar */}
+        <div className="h-2 rounded-full bg-white/10 overflow-hidden">
+          <div
+            className="h-full transition-all duration-300"
+            style={{
+              width: `${progressPct}%`,
+              backgroundColor: isDraftComplete ? '#10B981' : '#C9A24D',
+            }}
+          />
+        </div>
+      </div>
 
       {selectionError && (
         <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-bold flex items-center gap-2.5 text-right">
@@ -384,294 +510,204 @@ export const SelectionView: React.FC<SelectionViewProps> = ({
         </div>
       )}
 
-      {/* Review Mode vs Sequential Selection Grid */}
-      {isReviewing ? (
-        <div className="surface-card rounded-3xl p-6 sm:p-8 space-y-6 text-right">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E6DFD1] pb-4">
-            <div>
-              <h2 className="font-display font-extrabold text-2xl text-[#0B192C]">
-                مراجعة الاختيارات المحجوزة قبل بدء المسابقة
-              </h2>
-              <p className="text-xs text-slate-600 mt-1">
-                تم حجز {requiredPerTeam} أقسام مستقلة لكل فريق دون أي تكرار وتوثيقها في قاعدة البيانات
-              </p>
-            </div>
-            <span className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold">
-              <ShieldCheck className="w-4 h-4" />
-              محفوظة ومقفلة في قاعدة البيانات
-            </span>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            {teams.map((team) => (
-              <div key={team.id} className="p-5 rounded-2xl bg-[#FAF7F2] border border-[#E6DFD1] space-y-3">
-                <div className="flex items-center justify-between">
-                  <h3 className="font-display font-bold text-lg text-[#0B192C]">{team.name}</h3>
-                  <span className="text-xs font-bold text-emerald-700 flex items-center gap-1">
-                    <CheckCircle2 className="w-4 h-4" />
-                    مكتمل ومحجوز ({requiredPerTeam})
-                  </span>
-                </div>
-                <div className="space-y-2">
-                  {(team.selectedCategories || []).map((cid) => {
-                    const cat = categories.find((c) => c.id === cid);
-                    const qCount = (cat?.questions || []).filter((q) => !q.reviewStatus || q.reviewStatus === 'approved').length;
-                    return (
-                      <div
-                        key={cid}
-                        className="p-3 rounded-xl bg-white border border-[#E6DFD1] flex items-center justify-between"
-                      >
-                        <div className="flex items-center gap-2.5">
-                          <BrandIcon name={cat?.iconUrl} className="w-4 h-4 text-[#9B7729]" />
-                          <span className="font-bold text-sm text-[#0B192C]">{cat?.name}</span>
-                        </div>
-                        <span className="text-xs font-mono text-slate-500 tabular-nums">{qCount} سؤال</span>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            ))}
-          </div>
-
-          <div className="flex justify-end pt-2">
+      {/* Filter & Search Bar */}
+      <div className="surface-card rounded-2xl p-4 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
+        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar">
+          {groups.map((grp) => (
             <button
+              key={grp}
               type="button"
               onClick={() => {
-                playSound?.('correct');
-                onConfirmAndStart();
+                playSound?.('click');
+                setSelectedGroup(grp);
               }}
-              className="px-8 py-4 bg-[#0B192C] hover:bg-[#13253E] text-white font-display font-extrabold text-base rounded-2xl shadow-lg flex items-center gap-3 cursor-pointer"
+              className={`px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition-colors cursor-pointer ${
+                selectedGroup === grp
+                  ? 'bg-[#0B192C] text-white'
+                  : 'bg-[#FAF7F2] text-slate-700 hover:bg-[#F3EFE6] border border-[#E6DFD1]'
+              }`}
             >
-              <Sparkles className="w-5 h-5 text-[#C9A24D]" />
-              <span>بدء المسابقة والانتقال لجولات الأسئلة</span>
-              <ArrowLeft className="w-5 h-5" />
+              {grp}
             </button>
-          </div>
+          ))}
+        </div>
+
+        <div className="relative sm:w-64">
+          <Search className="w-4 h-4 text-slate-400 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <input
+            type="text"
+            value={searchTerm}
+            onChange={(e) => setSearchTerm(e.target.value)}
+            placeholder="ابحث عن قسم..."
+            className="w-full pr-10 pl-3 py-2 bg-[#FAF7F2] border border-[#E6DFD1] rounded-xl text-xs font-semibold text-[#0B192C] focus:outline-none focus:border-[#C9A24D]"
+          />
+        </div>
+      </div>
+
+      {/* Categories Grid with Exclusive Lock Badges */}
+      {filteredCategories.length === 0 ? (
+        <div className="surface-card rounded-2xl p-10 text-center text-slate-500">
+          <BookOpen className="w-10 h-10 mx-auto text-slate-300 mb-3" />
+          <p className="font-bold">لا توجد أقسام مطابقة أو تحتوي على أسئلة معتمدة.</p>
         </div>
       ) : (
-        <>
-          {/* Active Turn Selection Info Strip */}
-          {activeTeamIndex > 0 && (
-            <div className="p-4 rounded-2xl bg-[#0B192C] text-white border border-[#C9A24D]/40 flex flex-wrap items-center justify-between gap-3 text-right">
-              <div className="flex items-center gap-2.5 text-xs sm:text-sm font-bold">
-                <Lock className="w-4 h-4 text-[#C9A24D] shrink-0" />
-                <span>
-                  أقسام {teams[0]?.name} محجوزة ومغلقة. اختر الآن {requiredPerTeam} أقسام لـ{' '}
-                  <strong className="text-[#D9B768]">{currentTeam?.name}</strong> من الأقسام المتاحة ({availableUnreservedCount} متاح).
-                </span>
-              </div>
-            </div>
-          )}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+          {filteredCategories.map((cat) => {
+            const stats = getCategoryFreshStats(cat, consumedMap);
+            const ownerTeam = ownerByCategoryId[cat.id];
+            const isLocked = Boolean(ownerTeam);
+            const isDisabled = isLocked || isDraftComplete;
+            const imgSrc = resolveCategoryImage(cat);
+            const willRecycle =
+              stats.unconsumedCount < Math.min(THREE_THIRTEEN_CARDS_PER_CATEGORY, stats.totalApproved);
+            const ownerColor = ownerTeam?.color || '#0F766E';
 
-          {/* Filter & Search Bar */}
-          <div className="surface-card rounded-2xl p-4 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
-            <div className="flex items-center gap-2 overflow-x-auto no-scrollbar">
-              {groups.map((grp) => (
-                <button
-                  key={grp}
-                  type="button"
-                  onClick={() => {
-                    playSound?.('click');
-                    setSelectedGroup(grp);
-                  }}
-                  className={`px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition-colors cursor-pointer ${
-                    selectedGroup === grp
-                      ? 'bg-[#0B192C] text-white'
-                      : 'bg-[#FAF7F2] text-slate-700 hover:bg-[#F3EFE6] border border-[#E6DFD1]'
-                  }`}
-                >
-                  {grp}
-                </button>
-              ))}
-            </div>
+            return (
+              <button
+                key={cat.id}
+                type="button"
+                disabled={isDisabled}
+                aria-disabled={isDisabled}
+                onClick={() => handlePickCategory(cat.id)}
+                className={`group rounded-2xl border overflow-hidden text-right transition-all flex flex-col relative ${
+                  isLocked
+                    ? 'bg-[#0B192C]/95 text-white border-[#C9A24D]/70 shadow-md cursor-not-allowed'
+                    : isDraftComplete
+                      ? 'bg-white/60 border-[#E6DFD1] opacity-55 cursor-not-allowed'
+                      : 'bg-white border-[#E6DFD1] hover:border-[#C9A24D] hover:shadow-md cursor-pointer'
+                }`}
+              >
+                <div className="relative h-32 w-full bg-[#0B192C] overflow-hidden">
+                  <img
+                    src={imgSrc}
+                    alt={cat.name}
+                    loading="lazy"
+                    referrerPolicy="no-referrer"
+                    className={`w-full h-full object-cover transition-transform duration-300 ${
+                      isLocked
+                        ? 'opacity-45 grayscale-[30%]'
+                        : 'opacity-80 group-hover:scale-105'
+                    }`}
+                    onError={(e) => {
+                      e.currentTarget.src = getBespokeCategoryImage(cat);
+                    }}
+                  />
+                  <div className="absolute inset-0 bg-gradient-to-t from-[#0B192C] via-[#0B192C]/35 to-transparent" />
 
-            <div className="relative sm:w-64">
-              <Search className="w-4 h-4 text-slate-400 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                type="text"
-                value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
-                placeholder="ابحث عن قسم..."
-                className="w-full pr-10 pl-3 py-2 bg-[#FAF7F2] border border-[#E6DFD1] rounded-xl text-xs font-semibold text-[#0B192C] focus:outline-none focus:border-[#C9A24D]"
-              />
-            </div>
-          </div>
+                  <div className="absolute top-3 left-3 right-3 flex items-center justify-between gap-2">
+                    {isLocked && ownerTeam ? (
+                      <span
+                        className="px-2.5 py-1 rounded-lg text-white text-[11px] font-extrabold inline-flex items-center gap-1.5 shadow-lg border border-white/30"
+                        style={{ backgroundColor: ownerColor }}
+                      >
+                        <Lock className="w-3 h-3 shrink-0" />
+                        <span className="truncate max-w-[175px]">محجوز لـ {ownerTeam.name}</span>
+                      </span>
+                    ) : (
+                      <span className="px-2.5 py-1 rounded-lg bg-[#0B192C]/85 text-[#FAF7F2] text-[11px] font-bold font-mono tabular-nums">
+                        {stats.unconsumedCount} جديد / {stats.totalApproved} في البنك
+                      </span>
+                    )}
 
-          {/* Categories Selection Grid */}
-          {filteredCategories.length === 0 ? (
-            <div className="surface-card rounded-2xl p-10 text-center text-slate-500">
-              <BookOpen className="w-10 h-10 mx-auto text-slate-300 mb-3" />
-              <p className="font-bold">لا توجد أقسام مطابقة أو تحتوي على أسئلة معتمدة.</p>
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
-              {filteredCategories.map((cat) => {
-                const approvedQuestions = (cat.questions || []).filter(
-                  (q) => !q.reviewStatus || q.reviewStatus === 'approved'
-                );
-                const isSelectedByCurrent = (currentTeam?.selectedCategories || []).includes(cat.id);
-                const reservedOwner = reservedByOtherTeam[cat.id];
-                const isReservedByOther = Boolean(reservedOwner);
-                const isLimitReached =
-                  !isSelectedByCurrent && currentSelectedCount >= requiredPerTeam;
-                const isDisabled = currentTeamLocked || isReservedByOther || isLimitReached;
+                    {willRecycle && !isLocked && (
+                      <span
+                        title="ستُجدَّد أقدم الأسئلة المستهلكة عند الحاجة"
+                        className="px-2 py-0.5 rounded-lg bg-amber-950/90 border border-amber-400/50 text-amber-200 text-[10px] font-bold inline-flex items-center gap-1"
+                      >
+                        <RefreshCw className="w-3 h-3" />
+                        <span>تجديد</span>
+                      </span>
+                    )}
+                  </div>
 
-                const imgSrc = resolveCategoryImage(cat);
+                  <div className="absolute bottom-2.5 right-3 left-3 flex items-center justify-between text-xs text-[#D9B768] font-bold">
+                    <span>{cat.group || 'عام'}</span>
+                    <span>{DIFFICULTY_LABELS[cat.difficulty || 'medium']}</span>
+                  </div>
+                </div>
 
-                return (
-                  <button
-                    key={cat.id}
-                    type="button"
-                    disabled={isDisabled}
-                    aria-disabled={isDisabled}
-                    onClick={() => handleToggleCategory(cat.id)}
-                    className={`group rounded-2xl border overflow-hidden text-right transition-all flex flex-col ${
-                      isReservedByOther
-                        ? 'bg-slate-100 border-slate-200 opacity-65 cursor-not-allowed grayscale-[35%]'
-                        : isSelectedByCurrent
-                          ? 'bg-[#0B192C] text-white border-[#C9A24D] ring-2 ring-[#C9A24D]/40 shadow-lg cursor-pointer'
-                          : isLimitReached
-                            ? 'bg-white/60 border-[#E6DFD1] opacity-55 cursor-not-allowed'
-                            : 'bg-white border-[#E6DFD1] hover:border-[#C9A24D] shadow-sm cursor-pointer'
+                <div className="p-4 flex-1 flex flex-col justify-between space-y-2.5 w-full">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <BrandIcon
+                        name={cat.iconUrl}
+                        className={`w-4 h-4 shrink-0 ${isLocked ? 'text-[#C9A24D]' : 'text-[#9B7729]'}`}
+                      />
+                      <h3 className="font-display font-bold text-base truncate">{cat.name}</h3>
+                    </div>
+                    <p
+                      className={`text-xs mt-1.5 line-clamp-2 leading-relaxed ${
+                        isLocked ? 'text-slate-300' : 'text-slate-600'
+                      }`}
+                    >
+                      {cat.description || 'بنك أسئلة ثقافية موثقة يتم السحب منه عشوائياً دون تكرار.'}
+                    </p>
+                  </div>
+
+                  <div
+                    className={`pt-2 border-t flex items-center justify-between text-[11px] font-semibold ${
+                      isLocked ? 'border-white/10 text-[#D9B768]' : 'border-[#E6DFD1] text-slate-500'
                     }`}
                   >
-                    <div className="relative h-32 w-full bg-[#0B192C] overflow-hidden">
-                      <img
-                        src={imgSrc}
-                        alt={cat.name}
-                        loading="lazy"
-                        referrerPolicy="no-referrer"
-                        className={`w-full h-full object-cover ${
-                          isReservedByOther ? 'opacity-40' : 'opacity-80 group-hover:scale-105 transition-transform duration-300'
-                        }`}
-                        onError={(e) => {
-                          e.currentTarget.src = getBespokeCategoryImage(cat);
-                        }}
-                      />
-                      <div className="absolute inset-0 bg-gradient-to-t from-[#0B192C] via-[#0B192C]/35 to-transparent" />
-                      <div className="absolute top-3 left-3 right-3 flex items-center justify-between gap-2">
-                        {isReservedByOther ? (
-                          <span className="px-2.5 py-1 rounded-lg bg-[#0B192C]/90 border border-[#C9A24D]/50 text-[#D9B768] text-[11px] font-bold flex items-center gap-1.5">
-                            <Lock className="w-3.5 h-3.5 shrink-0" />
-                            <span>
-                              {reservedOwner.teamIndex === 0
-                                ? 'تم الاختيار بواسطة الفريق الأول'
-                                : `تم الاختيار بواسطة ${reservedOwner.teamName}`}
-                            </span>
-                          </span>
-                        ) : isSelectedByCurrent ? (
-                          <span className="w-7 h-7 rounded-lg bg-[#C9A24D] text-[#0B192C] flex items-center justify-center font-bold shadow">
-                            <Check className="w-4 h-4" />
-                          </span>
-                        ) : (
-                          <span className="px-2.5 py-1 rounded-lg bg-[#0B192C]/80 text-[#FAF7F2] text-[11px] font-bold font-mono tabular-nums">
-                            {approvedQuestions.length} سؤال
-                          </span>
-                        )}
-                      </div>
-                      <div className="absolute bottom-2.5 right-3 left-3 flex items-center justify-between text-xs text-[#D9B768] font-bold">
-                        <span>{cat.group || 'عام'}</span>
-                        <span>{DIFFICULTY_LABELS[cat.difficulty || 'medium']}</span>
-                      </div>
-                    </div>
-
-                    <div className="p-4 flex-1 flex flex-col justify-between space-y-2 w-full">
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <BrandIcon
-                            name={cat.iconUrl}
-                            className={`w-4 h-4 shrink-0 ${
-                              isReservedByOther
-                                ? 'text-slate-400'
-                                : isSelectedByCurrent
-                                  ? 'text-[#C9A24D]'
-                                  : 'text-[#9B7729]'
-                            }`}
-                          />
-                          <h3
-                            className={`font-display font-bold text-base truncate ${
-                              isReservedByOther ? 'text-slate-500' : ''
-                            }`}
-                          >
-                            {cat.name}
-                          </h3>
-                        </div>
-                        <p
-                          className={`text-xs mt-1.5 line-clamp-2 leading-relaxed ${
-                            isReservedByOther
-                              ? 'text-slate-400'
-                              : isSelectedByCurrent
-                                ? 'text-slate-300'
-                                : 'text-slate-600'
-                          }`}
-                        >
-                          {cat.description || 'مجموعة أسئلة ثقافية موثقة ومتدرجة الصعوبة.'}
-                        </p>
-                      </div>
-
-                      {isReservedByOther && (
-                        <div className="pt-1.5 flex items-center gap-1.5 text-[11px] font-bold text-slate-600">
-                          <Lock className="w-3.5 h-3.5 text-[#9B7729] shrink-0" />
-                          <span>
-                            {reservedOwner.teamIndex === 0
-                              ? 'تم الاختيار بواسطة الفريق الأول'
-                              : `تم الاختيار بواسطة ${reservedOwner.teamName}`}
-                          </span>
-                        </div>
-                      )}
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          )}
-
-          {/* Readiness Guard & Lock Confirmation Button */}
-          <div className="surface-card rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row items-center justify-between gap-4">
-            <div className="flex items-center gap-2.5 text-xs font-bold text-right">
-              {currentTeamComplete ? (
-                <>
-                  <CheckCircle2 className="w-5 h-5 text-emerald-700 shrink-0" />
-                  <span className="text-emerald-900">
-                    {activeTeamIndex < teams.length - 1
-                      ? `اكتملت اختيارات ${currentTeam?.name}. اضغط لاعتماد وحجز الأقسام والانتقال لـ ${teams[activeTeamIndex + 1]?.name}.`
-                      : `اكتملت اختيارات ${currentTeam?.name}. اضغط لاعتماد الاختيارات والمراجعة النهائية.`}
-                  </span>
-                </>
-              ) : (
-                <>
-                  <AlertCircle className="w-5 h-5 text-[#9B7729] shrink-0" />
-                  <span className="text-slate-700">
-                    يجب أن يختار {currentTeam?.name} عدد ({requiredPerTeam}) أقسام قبل السماح بالاعتماد والحجز (متبقي {Math.max(0, requiredPerTeam - currentSelectedCount)}).
-                  </span>
-                </>
-              )}
-            </div>
-
-            <button
-              type="button"
-              disabled={!currentTeamComplete || lockingTeam || currentTeamLocked}
-              onClick={handleConfirmCurrentTeam}
-              className="px-7 py-3.5 bg-[#0B192C] hover:bg-[#13253E] disabled:opacity-45 disabled:cursor-not-allowed text-white font-display font-bold text-sm rounded-xl flex items-center gap-2 cursor-pointer whitespace-nowrap"
-            >
-              {lockingTeam ? (
-                <Loader2 className="w-4 h-4 animate-spin text-[#C9A24D]" />
-              ) : (
-                <Lock className="w-4 h-4 text-[#C9A24D]" />
-              )}
-              <span>
-                {activeTeamIndex === 0
-                  ? 'اعتماد اختيارات الفريق الأول وحجزها'
-                  : activeTeamIndex < teams.length - 1
-                    ? `اعتماد وحجز اختيارات ${currentTeam?.name}`
-                    : 'اعتماد الاختيارات والمراجعة النهائية'}
-              </span>
-              <ArrowLeft className="w-4 h-4" />
-            </button>
-          </div>
-        </>
+                    <span>
+                      6 أسئلة (20 / 40 / 60 مزدوج)
+                    </span>
+                    {!isLocked && activeDraftTeam ? (
+                      <span className="font-bold text-[#9B7729] group-hover:text-[#0B192C]">
+                        حجز لـ {activeDraftTeam.name}
+                      </span>
+                    ) : isLocked ? (
+                      <span className="inline-flex items-center gap-1 text-emerald-300 font-bold">
+                        <Lock className="w-3 h-3" />
+                        مُقفل
+                      </span>
+                    ) : null}
+                  </div>
+                </div>
+              </button>
+            );
+          })}
+        </div>
       )}
+
+      {/* Bottom Launch Bar (Locked until all 6 categories are drafted) */}
+      <div className="surface-card rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row items-center justify-between gap-4 sticky bottom-3 z-20 shadow-lg border-[#C9A24D]/40">
+        <div className="flex items-center gap-2.5 text-xs font-bold text-right">
+          {isDraftComplete ? (
+            <>
+              <CheckCircle2 className="w-5 h-5 text-emerald-700 shrink-0" />
+              <span className="text-emerald-900">
+                اكتمل حجز الـ {totalRequiredCategories} أقسام ({picksPerTeam} لكل فريق) بإجمالي{' '}
+                {totalBoardQuestionsEstimate} سؤالاً جديداً. جاهز للانطلاق!
+              </span>
+            </>
+          ) : (
+            <>
+              <AlertCircle className="w-5 h-5 text-[#9B7729] shrink-0" />
+              <span className="text-slate-700">
+                دور <strong className="text-[#0B192C]">{activeDraftTeam?.name}</strong> لاختيار القسم (
+                {activeDraftTeamPickNumber} من {picksPerTeam}) — متبقي{' '}
+                {Math.max(0, totalRequiredCategories - draftPicks.length)} أقسام لتفعيل زر البدء.
+              </span>
+            </>
+          )}
+        </div>
+
+        <button
+          type="button"
+          disabled={!isDraftComplete || starting}
+          onClick={handleStartRound}
+          className="px-8 py-3.5 bg-[#0B192C] hover:bg-[#13253E] disabled:opacity-40 disabled:cursor-not-allowed text-white font-display font-extrabold text-sm rounded-xl flex items-center gap-2.5 cursor-pointer whitespace-nowrap shadow-lg"
+        >
+          <Sparkles className="w-4 h-4 text-[#C9A24D]" />
+          <span>
+            {starting
+              ? 'جاري سحب الـ 36 سؤالاً...'
+              : `ابدأ المسابقة (${totalBoardQuestionsEstimate || totalRequiredCategories * 6} سؤالاً)`}
+          </span>
+          <ArrowLeft className="w-4 h-4" />
+        </button>
+      </div>
     </div>
   );
 };

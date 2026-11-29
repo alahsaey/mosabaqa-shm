@@ -39,6 +39,13 @@ import {
 } from './services/soundService';
 import { timeSyncService } from './services/timeSyncService';
 import {
+  ConsumedMap,
+  drawReplacementQuestion,
+  drawThreeThirteenBoard,
+  questionHistoryService,
+  THREE_THIRTEEN_MAX_CATEGORIES,
+} from './services/questionHistoryService';
+import {
   appendLogoCacheBuster,
   isValidCustomLogoUrl,
   syncDynamicPwaBranding,
@@ -46,7 +53,7 @@ import {
 import SiteHeader from './components/ui/SiteHeader';
 import HomeView from './components/game/HomeView';
 import SetupView from './components/game/SetupView';
-import SelectionView from './components/game/SelectionView';
+import SelectionView, { DraftSelectionResult } from './components/game/SelectionView';
 import GameStageView from './components/game/GameStageView';
 import ResultsView from './components/game/ResultsView';
 import PublicSettingsModal from './components/game/PublicSettingsModal';
@@ -61,6 +68,14 @@ const RecentCompetitions = lazy(() => import('./components/RecentCompetitions'))
 const ACTIVE_SESSION_STORAGE_KEY = 'abf_active_session_v2';
 const ACTIVE_SESSION_ID_KEY = 'abf_active_session_id_v2';
 
+function createDefaultLifelines() {
+  return {
+    doublePointsUsed: false,
+    swapQuestionUsed: false,
+    extraTimeUsed: false,
+  };
+}
+
 function createInitialTeams(teamCount: number): Team[] {
   const palette = ['#0B192C', '#9B7729', '#0F766E', '#991B1B'];
   const count = Math.max(2, Math.min(4, teamCount || 2));
@@ -74,6 +89,7 @@ function createInitialTeams(teamCount: number): Team[] {
     correctCount: 0,
     wrongCount: 0,
     skippedCount: 0,
+    lifelines: createDefaultLifelines(),
   }));
 }
 
@@ -96,6 +112,9 @@ export default function App() {
   const [sources, setSources] = useState<ApprovedSource[]>([]);
   const [appSettings, setAppSettings] = useState<DBAppSettings>({});
   const [completedSessionsCount, setCompletedSessionsCount] = useState(0);
+  const [consumedMap, setConsumedMap] = useState<ConsumedMap>(() =>
+    questionHistoryService.getConsumedMapSync()
+  );
 
   // Runtime Preferences
   const [enableSounds, setEnableSounds] = useState(true);
@@ -186,6 +205,15 @@ export default function App() {
       competitionSlogan,
     }).catch(() => {});
   }, [appSettings.logoUrl, appSettings.logoUpdatedAt, competitionName, competitionSlogan]);
+
+  // Hydrate & subscribe to anti-repeat consumed question history (localStorage + IndexedDB + Firestore played_history)
+  useEffect(() => {
+    const unsub = questionHistoryService.subscribe((nextMap) => {
+      setConsumedMap(nextMap);
+    });
+    questionHistoryService.hydrateConsumedHistory().catch(() => {});
+    return unsub;
+  }, []);
 
   // Sound helper using soundService (supports per-category volume control, custom URLs, and Web Audio synth)
   const getCustomSoundUrl = useCallback(
@@ -424,6 +452,7 @@ export default function App() {
               correctCount: ct.correctCount || 0,
               wrongCount: ct.wrongCount || 0,
               skippedCount: ct.skippedCount || 0,
+              lifelines: ct.lifelines || prev.teams[idx]?.lifelines || createDefaultLifelines(),
             }));
             return {
               ...prev,
@@ -485,12 +514,13 @@ export default function App() {
               ? 'draw'
               : undefined;
 
+        const pickedCatIds =
+          nextSession.boardCategoryIds && nextSession.boardCategoryIds.length > 0
+            ? nextSession.boardCategoryIds
+            : nextSession.teams.flatMap((t) => t.selectedCategories || []);
+
         const pickedCatNames = Array.from(
-          new Set(
-            nextSession.teams
-              .flatMap((t) => t.selectedCategories || [])
-              .map((cid) => categories.find((c) => c.id === cid)?.name || cid)
-          )
+          new Set(pickedCatIds.map((cid) => categories.find((c) => c.id === cid)?.name || cid))
         );
 
         const res = await dataService.saveGameSession(
@@ -508,6 +538,7 @@ export default function App() {
               correctCount: t.correctCount || 0,
               wrongCount: t.wrongCount || 0,
               skippedCount: t.skippedCount || 0,
+              lifelines: t.lifelines || createDefaultLifelines(),
             })),
             winnerId,
             categories: pickedCatNames,
@@ -518,6 +549,9 @@ export default function App() {
             selectedQuestionId: nextSession.selectedQuestionId,
             status: nextSession.status,
             occupiedSlots: nextSession.occupiedSlots,
+            boardCategoryIds: nextSession.boardCategoryIds || [],
+            boardSlots: nextSession.boardSlots || [],
+            recycledCategories: nextSession.recycledCategories || [],
             reservedCategoryMap: nextSession.reservedCategoryMap || {},
             lockedTeamIds: nextSession.lockedTeamIds || [],
             selectionStageIndex: nextSession.selectionStageIndex,
@@ -544,6 +578,7 @@ export default function App() {
   // Game Flow Handlers
   const handleStartNewGame = () => {
     playSound('intro');
+    questionHistoryService.hydrateConsumedHistory().catch(() => {});
     const nowMs = Date.now();
     const freshTeams = createInitialTeams(competitionConfig.teamCount);
     const next: GameSession = {
@@ -556,11 +591,15 @@ export default function App() {
       lastActiveStatus: 'setup',
       startedAtMs: nowMs,
       occupiedSlots: [],
+      boardCategoryIds: [],
+      boardSlots: [],
+      recycledCategories: [],
       reservedCategoryMap: {},
       lockedTeamIds: [],
       selectionStageIndex: 0,
       activeQuestionState: null,
       answeredHistory: [],
+      armedDoublePointsTeamId: null,
     };
     setSessionId(null);
     try {
@@ -680,26 +719,75 @@ export default function App() {
     }));
   };
 
-  const handleConfirmCategoriesAndStart = async () => {
+  const handleConfirmCategoriesAndStart = async (draftResult: DraftSelectionResult) => {
     const startedAt = Date.now();
     setGameStartTimestamp(startedAt);
+
+    // Sync latest device + IndexedDB + Firestore played_history before drawing the 36 cards
+    const latestConsumedMap = await questionHistoryService.hydrateConsumedHistory().catch(() => consumedMap);
+    const drawn = drawThreeThirteenBoard({
+      categories,
+      selectedCategoryIds: draftResult.orderedCategoryIds,
+      consumedMap: latestConsumedMap,
+      maxCategories: THREE_THIRTEEN_MAX_CATEGORIES,
+    });
+
+    const reservedMap: Record<string, string> = {};
+    const lockedTeams = session.teams.map((t) => {
+      const pickedForTeam = (draftResult.teamCategoryMap[t.id] || []).slice(0, 3);
+      pickedForTeam.forEach((cid) => {
+        reservedMap[cid] = t.id;
+      });
+      return {
+        ...t,
+        selectedCategories: pickedForTeam,
+        categoriesLocked: true,
+        lifelines: createDefaultLifelines(),
+      };
+    });
+
     const next: GameSession = {
       ...session,
+      teams: lockedTeams,
       status: 'question',
       lastActiveStatus: 'question',
       startedAtMs: startedAt,
-      currentTurn: session.teams[0]?.id || 'team-1',
+      currentTurn: lockedTeams[0]?.id || 'team-1',
       selectedCategoryId: null,
       selectedQuestionId: null,
+      occupiedSlots: [],
+      boardCategoryIds: drawn.boardCategoryIds,
+      boardSlots: drawn.boardSlots,
+      recycledCategories: drawn.recycledCategories,
+      reservedCategoryMap: reservedMap,
+      lockedTeamIds: lockedTeams.map((t) => t.id),
       activeQuestionState: null,
+      answeredHistory: [],
+      armedDoublePointsTeamId: null,
     };
     setSession(next);
     await syncSessionToCloud(next, false);
   };
 
+  const handleToggleArmDoublePoints = useCallback(() => {
+    setSession((prev) => {
+      if (prev.selectedQuestionId) return prev;
+      const activeTeam = prev.teams.find((t) => t.id === prev.currentTurn);
+      if (!activeTeam || activeTeam.lifelines?.doublePointsUsed) return prev;
+      const isAlreadyArmed = prev.armedDoublePointsTeamId === activeTeam.id;
+      return {
+        ...prev,
+        armedDoublePointsTeamId: isAlreadyArmed ? null : activeTeam.id,
+      };
+    });
+  }, []);
+
   const handleSelectQuestion = async (categoryId: string, questionId: string) => {
     const slotKey = `${categoryId}:${questionId}`;
     if (session.occupiedSlots.includes(slotKey)) return;
+
+    // Immediately record question as consumed on device/IndexedDB/Firestore so it never repeats even if page closes
+    questionHistoryService.markQuestionsConsumed([questionId]).catch(() => {});
 
     await timeSyncService.syncServerClock().catch(() => {});
     const now = timeSyncService.getSyncedNowMs();
@@ -707,6 +795,26 @@ export default function App() {
     const primaryTeam = session.teams.find((t) => t.id === session.currentTurn) || session.teams[0];
     const secondaryTeam =
       session.teams.find((t) => t.id !== primaryTeam?.id) || session.teams[1] || primaryTeam;
+
+    const shouldActivateDouble = Boolean(
+      primaryTeam &&
+        session.armedDoublePointsTeamId === primaryTeam.id &&
+        !primaryTeam.lifelines?.doublePointsUsed
+    );
+
+    const updatedTeams = shouldActivateDouble
+      ? session.teams.map((t) =>
+          t.id === primaryTeam.id
+            ? {
+                ...t,
+                lifelines: {
+                  ...(t.lifelines || createDefaultLifelines()),
+                  doublePointsUsed: true,
+                },
+              }
+            : t
+        )
+      : session.teams;
 
     const timerState: ActiveQuestionTimerState = {
       categoryId,
@@ -727,18 +835,180 @@ export default function App() {
       resolvedTeamId: null,
       resolvedOutcome: null,
       transferReason: null,
+      doublePointsActive: shouldActivateDouble,
+      doublePointsTeamId: shouldActivateDouble ? primaryTeam.id : null,
+      extraTimeAddedSec: 0,
+      swappedFromQuestionId: null,
     };
 
     const next: GameSession = {
       ...session,
+      teams: updatedTeams,
       selectedCategoryId: categoryId,
       selectedQuestionId: questionId,
       activeQuestionState: timerState,
+      armedDoublePointsTeamId: null,
     };
 
     setSession(next);
     await syncSessionToCloud(next, false);
   };
+
+  const handleSwapQuestionLifeline = useCallback(async (): Promise<{
+    swapped: boolean;
+    message?: string;
+  }> => {
+    const activeQ = session.activeQuestionState;
+    if (!activeQ || !session.selectedCategoryId || !session.selectedQuestionId) {
+      return { swapped: false };
+    }
+    if (activeQ.phase === 'resolved' || activeQ.phase === 'expired') {
+      return { swapped: false };
+    }
+
+    const answeringTeamId = activeQ.answeringTeamId;
+    const answeringTeam = session.teams.find((t) => t.id === answeringTeamId);
+    if (!answeringTeam || answeringTeam.lifelines?.swapQuestionUsed) {
+      return { swapped: false, message: 'تم استخدام وسيلة تبديل السؤال مسبقاً لهذا الفريق.' };
+    }
+
+    const activeCat = session.categories.find((c) => c.id === session.selectedCategoryId);
+    if (!activeCat) {
+      return { swapped: false, message: 'تعذر العثور على القسم الحالي.' };
+    }
+
+    const currentSlotKey = `${session.selectedCategoryId}:${session.selectedQuestionId}`;
+    const currentSlot = (session.boardSlots || []).find((s) => s.slotKey === currentSlotKey);
+    const excludeIds = Array.from(
+      new Set([
+        ...(session.boardSlots || []).map((s) => s.questionId),
+        session.selectedQuestionId,
+      ])
+    );
+
+    const latestConsumed = questionHistoryService.getConsumedMapSync();
+    const replacement = drawReplacementQuestion({
+      category: activeCat,
+      tierPoints: currentSlot?.tierPoints || 40,
+      excludeQuestionIds: excludeIds,
+      consumedMap: latestConsumed,
+    });
+
+    if (!replacement) {
+      playSound('wrong');
+      return {
+        swapped: false,
+        message: 'لا توجد أسئلة بديلة إضافية في بنك هذا القسم حالياً (تم الاحتفاظ بوسيلة التبديل).',
+      };
+    }
+
+    questionHistoryService.markQuestionsConsumed([replacement.question.id]).catch(() => {});
+    playSound('turnSwitch');
+
+    const now = timeSyncService.getSyncedNowMs();
+    const newSlotKey = `${activeCat.id}:${replacement.question.id}`;
+    const activePhaseBaseSec = activeQ.phase === 'second' ? 30 : 60;
+
+    const updatedBoardSlots = (session.boardSlots || []).map((s) =>
+      s.slotKey === currentSlotKey
+        ? {
+            ...s,
+            questionId: replacement.question.id,
+            slotKey: newSlotKey,
+          }
+        : s
+    );
+
+    const updatedTeams = session.teams.map((t) =>
+      t.id === answeringTeamId
+        ? {
+            ...t,
+            lifelines: {
+              ...(t.lifelines || createDefaultLifelines()),
+              swapQuestionUsed: true,
+            },
+          }
+        : t
+    );
+
+    const nextTimerState: ActiveQuestionTimerState = {
+      ...activeQ,
+      questionId: replacement.question.id,
+      phase1DurationSec: activeQ.phase === 'first' ? activePhaseBaseSec : activeQ.phase1DurationSec,
+      phase2DurationSec: activeQ.phase === 'second' ? activePhaseBaseSec : activeQ.phase2DurationSec,
+      phaseStartedAtServerMs: now,
+      phaseEndsAtServerMs: now + activePhaseBaseSec * 1000,
+      isPaused: false,
+      pausedRemainingMs: null,
+      extraTimeAddedSec: 0,
+      swappedFromQuestionId: session.selectedQuestionId,
+    };
+
+    const nextSession: GameSession = {
+      ...session,
+      teams: updatedTeams,
+      boardSlots: updatedBoardSlots,
+      selectedQuestionId: replacement.question.id,
+      activeQuestionState: nextTimerState,
+    };
+
+    setSession(nextSession);
+    await syncSessionToCloud(nextSession, false);
+    return {
+      swapped: true,
+      message: `تم تبديل السؤال لـ ${answeringTeam.name} بسؤال جديد غير مكرر وإعادة ضبط المؤقت!`,
+    };
+  }, [session, playSound, syncSessionToCloud]);
+
+  const handleExtraTimeLifeline = useCallback(async () => {
+    const activeQ = session.activeQuestionState;
+    if (!activeQ || (activeQ.phase !== 'first' && activeQ.phase !== 'second')) return;
+
+    const answeringTeamId = activeQ.answeringTeamId;
+    const answeringTeam = session.teams.find((t) => t.id === answeringTeamId);
+    if (!answeringTeam || answeringTeam.lifelines?.extraTimeUsed) return;
+
+    playSound('reveal');
+    const EXTRA_SEC = 30;
+    const EXTRA_MS = EXTRA_SEC * 1000;
+
+    const nextTimerState: ActiveQuestionTimerState = {
+      ...activeQ,
+      phase1DurationSec:
+        activeQ.phase === 'first' ? activeQ.phase1DurationSec + EXTRA_SEC : activeQ.phase1DurationSec,
+      phase2DurationSec:
+        activeQ.phase === 'second' ? activeQ.phase2DurationSec + EXTRA_SEC : activeQ.phase2DurationSec,
+      phaseEndsAtServerMs: activeQ.isPaused
+        ? activeQ.phaseEndsAtServerMs
+        : activeQ.phaseEndsAtServerMs + EXTRA_MS,
+      pausedRemainingMs:
+        activeQ.isPaused && typeof activeQ.pausedRemainingMs === 'number'
+          ? activeQ.pausedRemainingMs + EXTRA_MS
+          : activeQ.pausedRemainingMs,
+      extraTimeAddedSec: (activeQ.extraTimeAddedSec || 0) + EXTRA_SEC,
+    };
+
+    const updatedTeams = session.teams.map((t) =>
+      t.id === answeringTeamId
+        ? {
+            ...t,
+            lifelines: {
+              ...(t.lifelines || createDefaultLifelines()),
+              extraTimeUsed: true,
+            },
+          }
+        : t
+    );
+
+    const nextSession: GameSession = {
+      ...session,
+      teams: updatedTeams,
+      activeQuestionState: nextTimerState,
+    };
+
+    setSession(nextSession);
+    await syncSessionToCloud(nextSession, false);
+  }, [session, playSound, syncSessionToCloud]);
 
   const handleUpdateActiveQuestionState = useCallback(
     (nextState: ActiveQuestionTimerState) => {
@@ -775,7 +1045,8 @@ export default function App() {
           playSound('turnTransfer');
         }, 340);
       }
-      const delta = scoringSettings.deductOnWrong ? -Math.abs(scoringSettings.wrongDeductionAmount || 0) : 0;
+      // ThreeThirteen rule: wrong answer yields 0 points (no negative deduction)
+      const delta = 0;
       const now = timeSyncService.getSyncedNowMs();
 
       const updatedTeams = session.teams.map((t) => {
@@ -835,7 +1106,7 @@ export default function App() {
       setSession(next);
       await syncSessionToCloud(next, false);
     },
-    [session, scoringSettings, playSound, syncSessionToCloud]
+    [session, playSound, syncSessionToCloud]
   );
 
   const handleExpireQuestion = useCallback(
@@ -843,7 +1114,20 @@ export default function App() {
       const slotKey = `${categoryId}:${questionId}`;
       if (session.occupiedSlots.includes(slotKey)) return;
 
+      questionHistoryService.markQuestionsConsumed([questionId]).catch(() => {});
+
       const updatedOccupied = [...session.occupiedSlots, slotKey];
+      const updatedBoardSlots = (session.boardSlots || []).map((s) =>
+        s.slotKey === slotKey
+          ? {
+              ...s,
+              status: 'missed' as const,
+              wonByTeamId: null,
+              wonByTeamName: null,
+              wonByTeamColor: null,
+            }
+          : s
+      );
       const currentIdx = session.teams.findIndex((t) => t.id === session.currentTurn);
       const nextTurnTeam = session.teams[(currentIdx + 1) % session.teams.length] || session.teams[0];
 
@@ -873,6 +1157,7 @@ export default function App() {
             correctCount: t.correctCount || 0,
             wrongCount: t.wrongCount || 0,
             skippedCount: t.skippedCount || 0,
+            lifelines: t.lifelines || createDefaultLifelines(),
           })),
           nextTurnTeamId: nextTurnTeam.id,
           activeQuestionState: expiredState,
@@ -887,6 +1172,7 @@ export default function App() {
       const next: GameSession = {
         ...session,
         occupiedSlots: updatedOccupied,
+        boardSlots: updatedBoardSlots,
         currentTurn: nextTurnTeam.id,
         activeQuestionState: expiredState,
       };
@@ -917,11 +1203,16 @@ export default function App() {
       return;
     }
 
+    questionHistoryService.markQuestionsConsumed([questionId]).catch(() => {});
+
     const cat = session.categories.find((c) => c.id === categoryId);
     const q = cat?.questions.find((item) => item.id === questionId);
+    const matchedSlot = (session.boardSlots || []).find((s) => s.slotKey === slotKey);
 
+    // Award the exact card tier value (20, 40, or 60) shown on the board
     const basePts =
-      q?.points && q.points > 0
+      matchedSlot?.tierPoints ||
+      (q?.points && q.points > 0
         ? q.points
         : q?.difficulty === 'easy'
           ? scoringSettings.easyPoints
@@ -929,18 +1220,26 @@ export default function App() {
             ? scoringSettings.hardPoints
             : q?.difficulty === 'expert'
               ? scoringSettings.expertPoints
-              : scoringSettings.mediumPoints;
+              : scoringSettings.mediumPoints);
+
+    const isDoubleActive = Boolean(session.activeQuestionState?.doublePointsActive);
+    const effectiveCardPts = isDoubleActive ? basePts * 2 : basePts;
 
     let delta = 0;
     if (outcome === 'correct') {
       playSound('correct');
-      delta = basePts + (scoringSettings.correctBonus || 0);
+      delta = effectiveCardPts + (scoringSettings.correctBonus || 0);
     } else if (outcome === 'wrong') {
       playSound('wrong');
-      delta = scoringSettings.deductOnWrong ? -Math.abs(scoringSettings.wrongDeductionAmount || 0) : 0;
+      // ThreeThirteen rule: wrong answer yields 0 points and marks card as Missed
+      delta = 0;
     } else {
       playSound('click');
+      delta = 0;
     }
+
+    const winningTeam =
+      outcome === 'correct' ? session.teams.find((t) => t.id === targetTeamId) || null : null;
 
     const updatedTeams = session.teams.map((t) => {
       if (t.id !== targetTeamId) return t;
@@ -954,6 +1253,18 @@ export default function App() {
     });
 
     const updatedOccupied = [...session.occupiedSlots, slotKey];
+    const updatedBoardSlots = (session.boardSlots || []).map((s) =>
+      s.slotKey === slotKey
+        ? {
+            ...s,
+            status: outcome === 'correct' ? ('answered' as const) : ('missed' as const),
+            wonByTeamId: winningTeam?.id || null,
+            wonByTeamName: winningTeam?.name || null,
+            wonByTeamColor: winningTeam?.color || null,
+          }
+        : s
+    );
+
     const currentIdx = updatedTeams.findIndex((t) => t.id === session.currentTurn);
     const nextTurnTeam = updatedTeams[(currentIdx + 1) % updatedTeams.length] || updatedTeams[0];
 
@@ -963,7 +1274,7 @@ export default function App() {
           phase: 'resolved',
           isPaused: true,
           pausedRemainingMs: 0,
-          resolvedTeamId: targetTeamId,
+          resolvedTeamId: outcome === 'correct' ? targetTeamId : null,
           resolvedOutcome: outcome,
         }
       : null;
@@ -984,6 +1295,7 @@ export default function App() {
           correctCount: t.correctCount || 0,
           wrongCount: t.wrongCount || 0,
           skippedCount: t.skippedCount || 0,
+          lifelines: t.lifelines || createDefaultLifelines(),
         })),
         nextTurnTeamId: nextTurnTeam.id,
         activeQuestionState: stayOnReveal ? resolvedState : null,
@@ -995,11 +1307,24 @@ export default function App() {
       atomicSaved = true;
     }
 
+    const allSlotsDone =
+      updatedBoardSlots.length > 0 && updatedBoardSlots.every((s) => s.status !== 'available');
+
+    const startRef = session.startedAtMs || gameStartTimestamp;
+    const dur = Math.max(1, Math.round((Date.now() - startRef) / 1000));
+    const shouldFinishNow = allSlotsDone && !stayOnReveal;
+    if (shouldFinishNow) {
+      setGameDuration(dur);
+    }
+
     const next: GameSession = {
       ...session,
       teams: updatedTeams,
       occupiedSlots: updatedOccupied,
+      boardSlots: updatedBoardSlots,
       currentTurn: nextTurnTeam.id,
+      status: shouldFinishNow ? 'result' : session.status,
+      lastActiveStatus: shouldFinishNow ? undefined : session.lastActiveStatus,
       selectedCategoryId: stayOnReveal ? categoryId : null,
       selectedQuestionId: stayOnReveal ? questionId : null,
       activeQuestionState: stayOnReveal ? resolvedState : null,
@@ -1017,8 +1342,8 @@ export default function App() {
     };
 
     setSession(next);
-    if (!atomicSaved) {
-      await syncSessionToCloud(next, false);
+    if (!atomicSaved || shouldFinishNow) {
+      await syncSessionToCloud(next, shouldFinishNow, shouldFinishNow ? dur : undefined);
     }
   };
 
@@ -1039,6 +1364,7 @@ export default function App() {
   };
 
   const handleReplaySameTeams = () => {
+    questionHistoryService.hydrateConsumedHistory().catch(() => {});
     const nowMs = Date.now();
     const resetTeams = session.teams.map((t) => ({
       ...t,
@@ -1048,6 +1374,7 @@ export default function App() {
       correctCount: 0,
       wrongCount: 0,
       skippedCount: 0,
+      lifelines: createDefaultLifelines(),
     }));
     setSessionId(null);
     try {
@@ -1064,11 +1391,15 @@ export default function App() {
       lastActiveStatus: 'selection',
       startedAtMs: nowMs,
       occupiedSlots: [],
+      boardCategoryIds: [],
+      boardSlots: [],
+      recycledCategories: [],
       reservedCategoryMap: {},
       lockedTeamIds: [],
       selectionStageIndex: 0,
       activeQuestionState: null,
       answeredHistory: [],
+      armedDoublePointsTeamId: null,
     });
   };
 
@@ -1306,7 +1637,11 @@ export default function App() {
         stageLabel={stageLabel}
       />
 
-      <main className="flex-1 w-full max-w-7xl mx-auto px-4 sm:px-6 pt-8">
+      <main
+        className={`flex-1 w-full mx-auto px-4 sm:px-6 pt-8 ${
+          session.status === 'question' ? 'max-w-[1560px]' : 'max-w-7xl'
+        }`}
+      >
         {session.status === 'welcome' && (
           <HomeView
             competitionName={competitionName}
@@ -1371,10 +1706,8 @@ export default function App() {
             teams={session.teams}
             categories={categories}
             competitionConfig={competitionConfig}
-            reservedCategoryMap={session.reservedCategoryMap}
-            lockedTeamIds={session.lockedTeamIds}
-            onUpdateTeams={(teams) => setSession((prev) => ({ ...prev, teams }))}
-            onLockTeamCategories={handleLockTeamCategories}
+            consumedMap={consumedMap}
+            initialSelectedCategoryIds={session.boardCategoryIds || []}
             onBackToSetup={() => setSession((prev) => ({ ...prev, status: 'setup' }))}
             onConfirmAndStart={handleConfirmCategoriesAndStart}
             playSound={playSound}
@@ -1389,7 +1722,14 @@ export default function App() {
             scoringSettings={scoringSettings}
             reactions={reactions}
             onSelectQuestion={handleSelectQuestion}
-            onBackToBoard={() =>
+            onBackToBoard={() => {
+              const allSlotsDone =
+                (session.boardSlots || []).length > 0 &&
+                (session.boardSlots || []).every((s) => s.status !== 'available');
+              if (allSlotsDone) {
+                handleFinishCompetition();
+                return;
+              }
               setSession((prev) => {
                 const next: GameSession = {
                   ...prev,
@@ -1399,10 +1739,19 @@ export default function App() {
                 };
                 syncSessionToCloud(next, false).catch(() => {});
                 return next;
-              })
+              });
+            }}
+            onSwitchTurn={(teamId) =>
+              setSession((prev) => ({
+                ...prev,
+                currentTurn: teamId,
+                armedDoublePointsTeamId: null,
+              }))
             }
-            onSwitchTurn={(teamId) => setSession((prev) => ({ ...prev, currentTurn: teamId }))}
             onUpdateActiveQuestionState={handleUpdateActiveQuestionState}
+            onToggleArmDoublePoints={handleToggleArmDoublePoints}
+            onSwapQuestion={handleSwapQuestionLifeline}
+            onAddExtraTime={handleExtraTimeLifeline}
             onRecordWrongAttempt={handleRecordWrongAttempt}
             onExpireQuestion={handleExpireQuestion}
             onJudgeQuestion={handleJudgeQuestion}
@@ -1459,6 +1808,7 @@ export default function App() {
             selectionStageIndex: 0,
             activeQuestionState: null,
             answeredHistory: [],
+            armedDoublePointsTeamId: null,
           });
         }}
         onOpenAdmin={() => {

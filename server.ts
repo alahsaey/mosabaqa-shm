@@ -1042,6 +1042,25 @@ async function startServer() {
     });
   });
 
+  // Privacy-Safe Hashed Network Identifier (for cross-session anti-repeat sync on same network; raw IP never exposed)
+  app.get("/api/client-network-id", (req, res) => {
+    const rawIp =
+      String(req.headers["x-forwarded-for"] || "")
+        .split(",")[0]
+        .trim() ||
+      req.socket.remoteAddress ||
+      "local";
+    const digest = crypto
+      .createHmac("sha256", PASSKEY_SEAL_KEY)
+      .update(`network-anti-repeat:v1:${rawIp}`)
+      .digest("hex")
+      .slice(0, 24);
+    res.set("Cache-Control", "no-store");
+    res.json({
+      networkId: `net_${digest}`,
+    });
+  });
+
   // =========================================================================
   // CUSTOM USERNAME/PASSWORD AUTH & SERVER-VERIFIED WEBAUTHN PASSKEYS
   // =========================================================================

@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
-import { Save, Loader2, CheckCircle2, Trophy, Sliders } from 'lucide-react';
+import { Save, Loader2, CheckCircle2, Trophy, Sliders, RotateCcw, Database } from 'lucide-react';
 import { CompetitionConfig, ScoringSettings } from '../../types';
 import { dataService } from '../../lib/dataService';
+import { questionHistoryService } from '../../services/questionHistoryService';
 
 interface AdminScoringAndConfigTabProps {
   mode: 'scoring' | 'competition_config';
@@ -20,6 +21,14 @@ export const AdminScoringAndConfigTab: React.FC<AdminScoringAndConfigTabProps> =
   const [config, setConfig] = useState<CompetitionConfig>(competitionConfig);
   const [saving, setSaving] = useState(false);
   const [savedNotice, setSavedNotice] = useState(false);
+  const [historyStats, setHistoryStats] = useState<{
+    deviceId: string;
+    networkId: string | null;
+    totalConsumed: number;
+    hasIndexedDb: boolean;
+  } | null>(null);
+  const [resettingHistory, setResettingHistory] = useState(false);
+  const [historyNotice, setHistoryNotice] = useState<string | null>(null);
 
   useEffect(() => {
     setScoring(scoringSettings);
@@ -28,6 +37,49 @@ export const AdminScoringAndConfigTab: React.FC<AdminScoringAndConfigTabProps> =
   useEffect(() => {
     setConfig(competitionConfig);
   }, [competitionConfig]);
+
+  useEffect(() => {
+    let mounted = true;
+    const loadStats = async () => {
+      const stats = await questionHistoryService.getHistoryStats();
+      if (mounted) setHistoryStats(stats);
+    };
+    loadStats();
+    const unsub = questionHistoryService.subscribe((map) => {
+      if (mounted) {
+        setHistoryStats((prev) =>
+          prev ? { ...prev, totalConsumed: Object.keys(map).length } : prev
+        );
+      }
+    });
+    return () => {
+      mounted = false;
+      unsub();
+    };
+  }, []);
+
+  const handleResetDeviceHistory = async () => {
+    if (resettingHistory) return;
+    setResettingHistory(true);
+    setHistoryNotice(null);
+    try {
+      const res = await questionHistoryService.resetDeviceHistory();
+      await dataService.logActivity({
+        action: `إعادة تعيين سجل الأسئلة المستهلكة لهذا الجهاز (${res.clearedCount} سؤال)`,
+        targetType: 'competition',
+        actorEmail,
+      });
+      setHistoryStats((prev) =>
+        prev ? { ...prev, totalConsumed: 0, deviceId: res.deviceId } : prev
+      );
+      setHistoryNotice(
+        `تم تصفير سجل الأسئلة المستهلكة بنجاح (${res.clearedCount} سؤال). ستظهر جميع أسئلة البنك كجديدة لهذا الجهاز في الجولة القادمة.`
+      );
+      setTimeout(() => setHistoryNotice(null), 5000);
+    } finally {
+      setResettingHistory(false);
+    }
+  };
 
   const handleSave = async () => {
     setSaving(true);
@@ -260,6 +312,64 @@ export const AdminScoringAndConfigTab: React.FC<AdminScoringAndConfigTabProps> =
           </div>
         </div>
       )}
+
+      {/* Anti-Repeat Engine Device History Control Card */}
+      <div className="surface-card rounded-2xl p-6 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E6DFD1] pb-3">
+          <div className="flex items-center gap-2 font-display font-bold text-base text-[#0B192C]">
+            <Database className="w-5 h-5 text-[#9B7729]" />
+            <span>سجل منع تكرار الأسئلة لهذا الجهاز (Anti-Repeat Engine)</span>
+          </div>
+          {historyStats && (
+            <span className="px-3 py-1 rounded-lg bg-[#FAF7F2] border border-[#E6DFD1] text-xs font-mono font-bold text-[#0B192C] tabular-nums">
+              المستهلك حالياً: {historyStats.totalConsumed} سؤال
+            </span>
+          )}
+        </div>
+
+        <p className="text-xs text-slate-600 leading-relaxed">
+          يحفظ النظام تلقائياً معرفات الأسئلة التي سبق عرضها على هذا الجهاز والمتصفح (في LocalStorage وIndexedDB ومزامنة سجل الشبكة في Firestore) لمنع تكرارها في الجولات القادمة. يمكنك تصفير السجل لأغراض الاختبار والتجربة.
+        </p>
+
+        {historyStats && (
+          <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono text-slate-500">
+            <span className="px-2.5 py-1 rounded-lg bg-[#FAF7F2] border border-[#E6DFD1]">
+              بصمة الجهاز: {historyStats.deviceId}
+            </span>
+            {historyStats.networkId && (
+              <span className="px-2.5 py-1 rounded-lg bg-[#FAF7F2] border border-[#E6DFD1]">
+                مزامنة الشبكة: مفعّلة
+              </span>
+            )}
+            <span className="px-2.5 py-1 rounded-lg bg-[#FAF7F2] border border-[#E6DFD1]">
+              IndexedDB: {historyStats.hasIndexedDb ? 'متصل' : 'احتياطي'}
+            </span>
+          </div>
+        )}
+
+        {historyNotice && (
+          <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-bold flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
+            <span>{historyNotice}</span>
+          </div>
+        )}
+
+        <div className="flex justify-end">
+          <button
+            type="button"
+            disabled={resettingHistory}
+            onClick={handleResetDeviceHistory}
+            className="px-5 py-2.5 bg-rose-700 hover:bg-rose-800 disabled:opacity-50 text-white text-xs font-bold rounded-xl flex items-center gap-2 cursor-pointer transition-colors"
+          >
+            {resettingHistory ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <RotateCcw className="w-4 h-4" />
+            )}
+            <span>إعادة تعيين سجل الأسئلة المستهلكة لهذا الجهاز</span>
+          </button>
+        </div>
+      </div>
     </div>
   );
 };

@@ -198,6 +198,37 @@ service cloud.firestore {
       allow update, delete: if isStaff();
     }
 
+    function isValidHistoryId(id) {
+      return id is string && id.size() >= 4 && id.size() <= 80 && id.matches('^[a-zA-Z0-9_-]+$');
+    }
+
+    function isValidPlayedHistory(data, historyKey) {
+      return data.keys().hasAll(['deviceId', 'scope', 'consumedIds', 'updatedAt'])
+        && data.keys().hasOnly(['deviceId', 'scope', 'consumedIds', 'consumedTimestamps', 'updatedAt'])
+        && data.deviceId is string
+        && data.deviceId == historyKey
+        && isValidHistoryId(data.deviceId)
+        && data.scope in ['device', 'network']
+        && data.consumedIds is list
+        && data.consumedIds.size() <= 2000
+        && (data.consumedIds.size() == 0 || data.consumedIds[0] is string)
+        && (!('consumedTimestamps' in data) || data.consumedTimestamps is map)
+        && data.updatedAt is number;
+    }
+
+    // Anti-Repeat Played Question History (scoped by opaque deviceId or hashed networkId; listing disabled)
+    match /played_history/{historyKey} {
+      allow get: if isValidHistoryId(historyKey);
+      allow list: if false;
+      allow create: if isValidHistoryId(historyKey)
+        && isValidPlayedHistory(request.resource.data, historyKey);
+      allow update: if isValidHistoryId(historyKey)
+        && isValidPlayedHistory(request.resource.data, historyKey)
+        && request.resource.data.deviceId == resource.data.deviceId
+        && request.resource.data.scope == resource.data.scope;
+      allow delete: if isValidHistoryId(historyKey);
+    }
+
     // Default deny catch-all
     match /{document=**} {
       allow read, write: if false;

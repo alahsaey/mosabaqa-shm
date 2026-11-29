@@ -23,12 +23,15 @@ import {
   AdminPasskeyRecord,
   AdminRoleUser,
   ApprovedSource,
+  BoardSlot,
   CompetitionConfig,
+  RecycledCategoryNotice,
   ScoringSettings,
   SecurityLogEntry,
   QuestionDifficulty,
   QuestionType,
   ReviewStatus,
+  TeamLifelines,
   VideoClipSegment,
   VideoSourceRecord,
 } from '../types';
@@ -190,6 +193,7 @@ export interface DBGameSession {
     correctCount?: number;
     wrongCount?: number;
     skippedCount?: number;
+    lifelines?: TeamLifelines;
   }[];
   winnerId?: string;
   categories: string[];
@@ -200,6 +204,9 @@ export interface DBGameSession {
   selectedQuestionId?: string | null;
   status?: string;
   occupiedSlots?: string[];
+  boardCategoryIds?: string[];
+  boardSlots?: BoardSlot[];
+  recycledCategories?: RecycledCategoryNotice[];
   reservedCategoryMap?: Record<string, string>;
   lockedTeamIds?: string[];
   selectionStageIndex?: number;

@@ -189,6 +189,19 @@
         "scoring": { "type": "object" },
         "competitionConfig": { "type": "object" }
       }
+    },
+    "PlayedHistory": {
+      "title": "PlayedHistory",
+      "description": "Device and network anti-repeat consumed question ID registry",
+      "type": "object",
+      "properties": {
+        "deviceId": { "type": "string", "minLength": 4, "maxLength": 80, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "scope": { "type": "string", "enum": ["device", "network"] },
+        "consumedIds": { "type": "array" },
+        "consumedTimestamps": { "type": "object" },
+        "updatedAt": { "type": "number" }
+      },
+      "required": ["deviceId", "scope", "consumedIds", "updatedAt"]
     }
   },
   "firestore": {
@@ -243,6 +256,10 @@
     "/settings/{settingsId}": {
       "schema": { "$ref": "#/entities/AppSettings" },
       "description": "Global app settings"
+    },
+    "/played_history/{historyKey}": {
+      "schema": { "$ref": "#/entities/PlayedHistory" },
+      "description": "Consumed question IDs per device fingerprint or hashed network ID"
     }
   }
 }

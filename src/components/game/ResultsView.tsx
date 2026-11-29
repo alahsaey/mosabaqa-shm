@@ -138,6 +138,18 @@ export const ResultsView: React.FC<ResultsViewProps> = ({
 
       {/* Action Buttons */}
       <div className="flex flex-wrap items-center justify-center gap-3">
+        <button
+          type="button"
+          onClick={() => {
+            playSound?.('intro');
+            onNewGame();
+          }}
+          className="px-7 py-3.5 bg-[#0B192C] hover:bg-[#13253E] text-[#D9B768] font-display font-extrabold text-sm rounded-xl flex items-center gap-2 cursor-pointer shadow-lg"
+        >
+          <RotateCcw className="w-4 h-4" />
+          <span>بدء مسابقة جديدة بأسئلة جديدة</span>
+        </button>
+
         {competitionConfig.allowReplay !== false && (
           <button
             type="button"
@@ -148,7 +160,7 @@ export const ResultsView: React.FC<ResultsViewProps> = ({
             className="px-6 py-3.5 bg-[#C9A24D] hover:bg-[#D9B768] text-[#0B192C] font-display font-extrabold text-sm rounded-xl flex items-center gap-2 cursor-pointer"
           >
             <RotateCcw className="w-4 h-4" />
-            <span>إعادة اللعب بنفس الفريقين</span>
+            <span>جولة جديدة بنفس الفريقين (أسئلة جديدة)</span>
           </button>
         )}
 

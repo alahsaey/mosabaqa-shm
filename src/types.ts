@@ -18,6 +18,12 @@ export type QuestionType =
 
 export type ReviewStatus = 'pending' | 'approved' | 'rejected' | 'archived';
 
+export type TeamLifelines = {
+  doublePointsUsed: boolean;
+  swapQuestionUsed: boolean;
+  extraTimeUsed: boolean;
+};
+
 export type Team = {
   id: string;
   name: string;
@@ -29,6 +35,7 @@ export type Team = {
   correctCount?: number;
   wrongCount?: number;
   skippedCount?: number;
+  lifelines?: TeamLifelines;
 };
 
 export type Question = {
@@ -327,6 +334,31 @@ export type ActiveQuestionTimerState = {
   resolvedTeamId?: string | null;
   resolvedOutcome?: 'correct' | 'wrong' | 'timeout' | 'skip' | null;
   transferReason?: 'timeout' | 'wrong' | null;
+  doublePointsActive?: boolean;
+  doublePointsTeamId?: string | null;
+  extraTimeAddedSec?: number;
+  swappedFromQuestionId?: string | null;
+};
+
+export type BoardPointTier = 20 | 40 | 60;
+
+export type BoardSlot = {
+  slotKey: string;
+  categoryId: string;
+  questionId: string;
+  tierPoints: BoardPointTier;
+  sideIndex: 0 | 1;
+  status: 'available' | 'answered' | 'missed';
+  wonByTeamId?: string | null;
+  wonByTeamName?: string | null;
+  wonByTeamColor?: string | null;
+  wasRecycled?: boolean;
+};
+
+export type RecycledCategoryNotice = {
+  categoryId: string;
+  categoryName: string;
+  recycledCount: number;
 };
 
 export type GameSession = {
@@ -337,6 +369,10 @@ export type GameSession = {
   selectedQuestionId: string | null;
   status: GameState;
   occupiedSlots: string[];
+  boardCategoryIds?: string[];
+  boardSlots?: BoardSlot[];
+  recycledCategories?: RecycledCategoryNotice[];
+  armedDoublePointsTeamId?: string | null;
   reservedCategoryMap?: Record<string, string>;
   lockedTeamIds?: string[];
   selectionStageIndex?: number;

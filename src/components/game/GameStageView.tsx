@@ -21,10 +21,16 @@ import {
   Lock,
   AlertTriangle,
   Timer,
+  RefreshCw,
+  Zap,
+  Repeat2,
+  Clock3,
 } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 import {
   ActiveQuestionTimerState,
+  BoardPointTier,
+  BoardSlot,
   Category,
   CompetitionConfig,
   GameSession,
@@ -39,6 +45,14 @@ import { BoundedVideoClipPlayer } from './BoundedVideoClipPlayer';
 import { areVideoClipsApproved } from '../../services/videoService';
 import { computeEffectiveTimerSnapshot, timeSyncService } from '../../services/timeSyncService';
 import { SoundEffectType } from '../../services/soundService';
+import { getBespokeCategoryImage, resolveCategoryImage } from '../../lib/assets';
+import {
+  drawThreeThirteenBoard,
+  questionHistoryService,
+  THREE_THIRTEEN_MAX_CATEGORIES,
+  THREE_THIRTEEN_TIERS,
+  THREE_THIRTEEN_TOTAL_CARDS,
+} from '../../services/questionHistoryService';
 
 interface GameStageViewProps {
   session: GameSession;
@@ -50,6 +64,9 @@ interface GameStageViewProps {
   onBackToBoard: () => void;
   onSwitchTurn: (teamId: string) => void;
   onUpdateActiveQuestionState: (nextState: ActiveQuestionTimerState) => void;
+  onToggleArmDoublePoints: () => void;
+  onSwapQuestion: () => Promise<{ swapped: boolean; message?: string }>;
+  onAddExtraTime: () => Promise<void> | void;
   onRecordWrongAttempt: (params: {
     categoryId: string;
     questionId: string;
@@ -79,6 +96,9 @@ export const GameStageView: React.FC<GameStageViewProps> = ({
   onBackToBoard,
   onSwitchTurn,
   onUpdateActiveQuestionState,
+  onToggleArmDoublePoints,
+  onSwapQuestion,
+  onAddExtraTime,
   onRecordWrongAttempt,
   onExpireQuestion,
   onJudgeQuestion,
@@ -118,6 +138,7 @@ export const GameStageView: React.FC<GameStageViewProps> = ({
   const [showSpectatorQr, setShowSpectatorQr] = useState(false);
   const [copiedSpectatorLink, setCopiedSpectatorLink] = useState(false);
   const [statusFeedback, setStatusFeedback] = useState<string | null>(null);
+  const [swappingQuestion, setSwappingQuestion] = useState(false);
 
   const lastTickSecondRef = useRef<number>(-1);
   const transferSentKeyRef = useRef<string>('');
@@ -134,7 +155,11 @@ export const GameStageView: React.FC<GameStageViewProps> = ({
     }
     setSelectedOption(null);
     setHintText(selectedQuestion?.hint || null);
-    setStatusFeedback(null);
+    setStatusFeedback(
+      activeQState?.swappedFromQuestionId
+        ? 'تم تبديل السؤال بنجاح بسؤال جديد غير مكرر من بنك القسم وإعادة ضبط المؤقت!'
+        : null
+    );
     lastTickSecondRef.current = -1;
     submittingRef.current = false;
     transferSentKeyRef.current = '';
@@ -307,46 +332,120 @@ export const GameStageView: React.FC<GameStageViewProps> = ({
       ? 0
       : Math.max(0, Math.min(100, (timeLeft / Math.max(1, phaseTotalSec)) * 100));
 
-  // Categories chosen by the participating teams
-  const boardCategories = useMemo(() => {
-    const pickedIds = Array.from(new Set(session.teams.flatMap((t) => t.selectedCategories || [])));
-    if (pickedIds.length === 0) return session.categories;
-    return pickedIds
+  // 6-Category × 6-Question (36 Questions) Board Matrix
+  const resolvedBoard = useMemo(() => {
+    const explicitCatIds =
+      session.boardCategoryIds && session.boardCategoryIds.length > 0
+        ? session.boardCategoryIds.slice(0, THREE_THIRTEEN_MAX_CATEGORIES)
+        : Array.from(new Set(session.teams.flatMap((t) => t.selectedCategories || []))).slice(
+            0,
+            THREE_THIRTEEN_MAX_CATEGORIES
+          );
+
+    const targetCatIds =
+      explicitCatIds.length > 0
+        ? explicitCatIds
+        : session.categories
+            .filter((c) => c.isActive !== false && (c.questions || []).length > 0)
+            .slice(0, THREE_THIRTEEN_MAX_CATEGORIES)
+            .map((c) => c.id);
+
+    const boardCategories = targetCatIds
       .map((id) => session.categories.find((c) => c.id === id))
-      .filter((c): c is Category => Boolean(c));
-  }, [session.teams, session.categories]);
+      .filter((c): c is Category => Boolean(c))
+      .slice(0, THREE_THIRTEEN_MAX_CATEGORIES);
 
-  const computeQuestionPoints = (q: Question): number => {
-    if (typeof q.points === 'number' && q.points > 0) return q.points;
-    const diff: QuestionDifficulty = q.difficulty || 'medium';
-    if (diff === 'easy') return scoringSettings.easyPoints;
-    if (diff === 'hard') return scoringSettings.hardPoints;
-    if (diff === 'expert') return scoringSettings.expertPoints;
-    return scoringSettings.mediumPoints;
+    let slots: BoardSlot[] = [];
+    if (session.boardSlots && session.boardSlots.length > 0) {
+      const allowedCats = new Set(boardCategories.map((c) => c.id));
+      slots = session.boardSlots
+        .filter((s) => allowedCats.has(s.categoryId))
+        .slice(0, THREE_THIRTEEN_TOTAL_CARDS);
+    } else {
+      const fallback = drawThreeThirteenBoard({
+        categories: session.categories,
+        selectedCategoryIds: boardCategories.map((c) => c.id),
+        consumedMap: questionHistoryService.getConsumedMapSync(),
+        maxCategories: THREE_THIRTEEN_MAX_CATEGORIES,
+      });
+      slots = fallback.boardSlots;
+    }
+
+    // Reconcile status with occupiedSlots & answeredHistory for full consistency
+    const normalizedSlots = slots.map((slot) => {
+      if (slot.status !== 'available') return slot;
+      if (!session.occupiedSlots.includes(slot.slotKey)) return slot;
+      const hist = (session.answeredHistory || []).find(
+        (h) => h.categoryId === slot.categoryId && h.questionId === slot.questionId && h.isCorrect
+      );
+      if (hist) {
+        const winner = session.teams.find((t) => t.id === hist.teamId);
+        return {
+          ...slot,
+          status: 'answered' as const,
+          wonByTeamId: winner?.id || hist.teamId,
+          wonByTeamName: winner?.name || null,
+          wonByTeamColor: winner?.color || '#0F766E',
+        };
+      }
+      return {
+        ...slot,
+        status: 'missed' as const,
+        wonByTeamId: null,
+        wonByTeamName: null,
+        wonByTeamColor: null,
+      };
+    });
+
+    return {
+      boardCategories,
+      boardSlots: normalizedSlots,
+    };
+  }, [
+    session.boardCategoryIds,
+    session.boardSlots,
+    session.teams,
+    session.categories,
+    session.occupiedSlots,
+    session.answeredHistory,
+  ]);
+
+  const boardCategories = resolvedBoard.boardCategories;
+  const boardSlots = resolvedBoard.boardSlots;
+
+  const activeBoardSlot = useMemo(() => {
+    if (!selectedCategory || !selectedQuestion) return null;
+    const key = `${selectedCategory.id}:${selectedQuestion.id}`;
+    return boardSlots.find((s) => s.slotKey === key) || null;
+  }, [boardSlots, selectedCategory, selectedQuestion]);
+
+  const computeQuestionPoints = (q: Question, slot?: BoardSlot | null): number => {
+    const base =
+      slot && slot.tierPoints
+        ? slot.tierPoints
+        : typeof q.points === 'number' && q.points > 0
+          ? q.points
+          : q.difficulty === 'easy'
+            ? scoringSettings.easyPoints
+            : q.difficulty === 'hard'
+              ? scoringSettings.hardPoints
+              : q.difficulty === 'expert'
+                ? scoringSettings.expertPoints
+                : scoringSettings.mediumPoints;
+    return activeQState?.doublePointsActive ? base * 2 : base;
   };
 
-  const getSlotQuestions = (cat: Category): Question[] => {
-    const approved = (cat.questions || []).filter((q) => !q.reviewStatus || q.reviewStatus === 'approved');
-    const diffRank: Record<string, number> = { easy: 1, medium: 2, hard: 3, expert: 4 };
-    return [...approved].sort(
-      (a, b) =>
-        (diffRank[a.difficulty || 'medium'] || 2) - (diffRank[b.difficulty || 'medium'] || 2) ||
-        computeQuestionPoints(a) - computeQuestionPoints(b)
-    );
-  };
-
-  const totalAnsweredCount = session.occupiedSlots.length;
-  const maxBoardQuestions = boardCategories.reduce((sum, c) => sum + getSlotQuestions(c).length, 0);
-  const remainingBoardQuestions = boardCategories.reduce(
-    (sum, c) =>
-      sum + getSlotQuestions(c).filter((q) => !session.occupiedSlots.includes(`${c.id}:${q.id}`)).length,
-    0
+  const isDoubleArmedForBoardTurn = Boolean(
+    boardTurnTeam &&
+      session.armedDoublePointsTeamId === boardTurnTeam.id &&
+      !boardTurnTeam.lifelines?.doublePointsUsed
   );
+
+  const maxBoardQuestions = boardSlots.length;
+  const totalAnsweredCount = boardSlots.filter((s) => s.status !== 'available').length;
+  const remainingBoardQuestions = Math.max(0, maxBoardQuestions - totalAnsweredCount);
   const allBoardCompleted = maxBoardQuestions > 0 && remainingBoardQuestions === 0;
-  const targetRoundLimit =
-    scoringSettings.questionsPerRound > 0
-      ? Math.min(maxBoardQuestions, scoringSettings.questionsPerRound * Math.max(1, session.teams.length))
-      : maxBoardQuestions;
+  const targetRoundLimit = maxBoardQuestions;
 
   const spectatorUrl =
     typeof window !== 'undefined' && sessionId
@@ -557,8 +656,8 @@ export const GameStageView: React.FC<GameStageViewProps> = ({
   ]);
 
   return (
-    <div className="max-w-7xl mx-auto space-y-6 pb-16">
-      {/* Responsive Live Scoreboard (2-team TV split OR 3-4 team balanced grid) */}
+    <div className="w-full max-w-[1560px] mx-auto space-y-6 pb-16">
+      {/* Responsive Live Scoreboard with Glowing Active Turn Indicator & Lifelines Status */}
       <div
         className={
           session.teams.length <= 2
@@ -579,6 +678,15 @@ export const GameStageView: React.FC<GameStageViewProps> = ({
               : team.id === boardTurnTeam?.id;
             const isLockedOut = Boolean(selectedQuestion && !isQuestionLocked && team.id !== answeringTeam?.id);
             const color = team.color || '#0B192C';
+            const lifelines = team.lifelines || {
+              doublePointsUsed: false,
+              swapQuestionUsed: false,
+              extraTimeUsed: false,
+            };
+            const isTeamDoubleArmed =
+              !selectedQuestion &&
+              session.armedDoublePointsTeamId === team.id &&
+              !lifelines.doublePointsUsed;
 
             return (
               <div
@@ -589,18 +697,24 @@ export const GameStageView: React.FC<GameStageViewProps> = ({
                     onSwitchTurn(team.id);
                   }
                 }}
-                className={`${session.teams.length <= 2 ? 'md:col-span-5' : ''} rounded-2xl p-4 sm:p-5 border transition-all text-right ${
+                className={`${session.teams.length <= 2 ? 'md:col-span-5' : ''} rounded-2xl p-4 sm:p-5 border transition-all duration-300 text-right relative overflow-hidden ${
                   !selectedQuestion ? 'cursor-pointer' : ''
                 } ${
                   isTurn
-                    ? 'bg-[#0B192C] text-white border-[#C9A24D] shadow-lg ring-2 ring-[#C9A24D]/35'
-                    : 'bg-white text-[#0B192C] border-[#E6DFD1]'
+                    ? 'bg-[#0B192C] text-white border-[#C9A24D] ring-2 ring-[#C9A24D] shadow-[0_0_26px_rgba(201,162,77,0.42)]'
+                    : 'bg-white text-[#0B192C] border-[#E6DFD1] hover:border-[#C9A24D]/50'
                 }`}
               >
+                {isTurn && (
+                  <div className="absolute top-0 inset-x-0 h-1 bg-gradient-to-l from-[#C9A24D] via-[#F4D98E] to-[#C9A24D]" />
+                )}
+
                 <div className="flex items-center justify-between gap-3">
                   <div className="flex items-center gap-3 min-w-0">
                     <div
-                      className="w-11 h-11 rounded-xl text-white font-display font-extrabold text-lg flex items-center justify-center shrink-0 border border-white/25"
+                      className={`w-11 h-11 rounded-xl text-white font-display font-extrabold text-lg flex items-center justify-center shrink-0 border ${
+                        isTurn ? 'border-[#C9A24D] shadow-[0_0_14px_rgba(201,162,77,0.45)]' : 'border-white/25'
+                      }`}
                       style={{ backgroundColor: color }}
                     >
                       {team.name.charAt(0)}
@@ -609,10 +723,11 @@ export const GameStageView: React.FC<GameStageViewProps> = ({
                       <div className="flex items-center gap-2 flex-wrap">
                         <h2 className="font-display font-extrabold text-lg truncate">{team.name}</h2>
                         {isTurn && (
-                          <span className="text-[11px] font-bold text-[#D9B768] whitespace-nowrap">
+                          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg bg-[#C9A24D]/20 border border-[#C9A24D]/60 text-[11px] font-extrabold text-[#F4D98E] whitespace-nowrap">
+                            <span className="w-2 h-2 rounded-full bg-[#F4D98E] animate-pulse" />
                             {selectedQuestion
-                              ? `• يملك حق الإجابة (${phaseTotalSec} ث)`
-                              : '• الدور الحالي'}
+                              ? `يملك حق الإجابة (${phaseTotalSec} ث)`
+                              : 'الدور الحالي'}
                           </span>
                         )}
                         {isLockedOut && (
@@ -633,7 +748,7 @@ export const GameStageView: React.FC<GameStageViewProps> = ({
                   <div className="text-left shrink-0">
                     <div
                       className={`text-3xl font-extrabold font-mono tabular-nums ${
-                        isTurn ? 'text-[#D9B768]' : 'text-[#0B192C]'
+                        isTurn ? 'text-[#F4D98E]' : 'text-[#0B192C]'
                       }`}
                     >
                       {team.score}
@@ -644,17 +759,70 @@ export const GameStageView: React.FC<GameStageViewProps> = ({
                   </div>
                 </div>
 
+                {/* Team Stats & 3 One-Time Lifelines Indicator Strip */}
                 <div
-                  className={`mt-3 pt-2.5 border-t flex items-center justify-between text-[11px] font-semibold ${
+                  className={`mt-3 pt-2.5 border-t flex flex-wrap items-center justify-between gap-2 text-[11px] font-semibold ${
                     isTurn ? 'border-white/10 text-slate-300' : 'border-[#E6DFD1] text-slate-600'
                   }`}
                 >
-                  <span>
-                    صحيحة: {team.correctCount || 0} • خاطئة: {team.wrongCount || 0}
-                  </span>
-                  {!selectedQuestion && !isTurn && (
-                    <span className="text-[#9B7729] font-bold">اضغط لنقل الدور</span>
-                  )}
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span
+                      title="مضاعفة النقاط (2X) — مرة واحدة في الجولة"
+                      className={`px-2 py-0.5 rounded-md border inline-flex items-center gap-1 font-bold text-[10px] ${
+                        lifelines.doublePointsUsed
+                          ? isTurn
+                            ? 'bg-white/5 border-white/10 text-slate-500 line-through'
+                            : 'bg-slate-100 border-slate-200 text-slate-400 line-through'
+                          : isTeamDoubleArmed
+                            ? 'bg-[#C9A24D] border-[#F4D98E] text-[#0B192C] animate-pulse'
+                            : isTurn
+                              ? 'bg-[#C9A24D]/20 border-[#C9A24D]/50 text-[#F4D98E]'
+                              : 'bg-[#FAF7F2] border-[#C9A24D]/50 text-[#9B7729]'
+                      }`}
+                    >
+                      <Zap className="w-3 h-3" />
+                      <span>2X</span>
+                    </span>
+                    <span
+                      title="تبديل السؤال — مرة واحدة في الجولة"
+                      className={`px-2 py-0.5 rounded-md border inline-flex items-center gap-1 font-bold text-[10px] ${
+                        lifelines.swapQuestionUsed
+                          ? isTurn
+                            ? 'bg-white/5 border-white/10 text-slate-500 line-through'
+                            : 'bg-slate-100 border-slate-200 text-slate-400 line-through'
+                          : isTurn
+                            ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200'
+                            : 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                      }`}
+                    >
+                      <Repeat2 className="w-3 h-3" />
+                      <span>تبديل</span>
+                    </span>
+                    <span
+                      title="وقت إضافي +30 ثانية — مرة واحدة في الجولة"
+                      className={`px-2 py-0.5 rounded-md border inline-flex items-center gap-1 font-bold text-[10px] ${
+                        lifelines.extraTimeUsed
+                          ? isTurn
+                            ? 'bg-white/5 border-white/10 text-slate-500 line-through'
+                            : 'bg-slate-100 border-slate-200 text-slate-400 line-through'
+                          : isTurn
+                            ? 'bg-sky-500/20 border-sky-400/50 text-sky-200'
+                            : 'bg-sky-50 border-sky-200 text-sky-800'
+                      }`}
+                    >
+                      <Clock3 className="w-3 h-3" />
+                      <span>+30 ث</span>
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <span>
+                      ✓ {team.correctCount || 0} • ✗ {team.wrongCount || 0}
+                    </span>
+                    {!selectedQuestion && !isTurn && (
+                      <span className="text-[#9B7729] font-bold">• نقل الدور</span>
+                    )}
+                  </div>
                 </div>
               </div>
             );
@@ -765,9 +933,22 @@ export const GameStageView: React.FC<GameStageViewProps> = ({
               </div>
             </div>
 
-            <div className="flex items-center gap-3">
-              <div className="px-3.5 py-1.5 rounded-xl bg-[#13253E] border border-[#C9A24D]/50 text-[#D9B768] font-bold text-sm tabular-nums">
-                {computeQuestionPoints(selectedQuestion)} نقطة
+            <div className="flex items-center gap-3 flex-wrap">
+              {activeQState?.doublePointsActive && (
+                <div className="px-3 py-1.5 rounded-xl bg-[#C9A24D] text-[#0B192C] font-extrabold text-xs inline-flex items-center gap-1.5 shadow-[0_0_16px_rgba(201,162,77,0.5)]">
+                  <Zap className="w-3.5 h-3.5" />
+                  <span>مضاعفة النقاط 2X مفعّلة</span>
+                </div>
+              )}
+
+              <div
+                className={`px-3.5 py-1.5 rounded-xl border font-bold text-sm tabular-nums ${
+                  activeQState?.doublePointsActive
+                    ? 'bg-[#C9A24D]/20 border-[#C9A24D] text-[#F4D98E]'
+                    : 'bg-[#13253E] border-[#C9A24D]/50 text-[#D9B768]'
+                }`}
+              >
+                {computeQuestionPoints(selectedQuestion, activeBoardSlot)} نقطة
               </div>
 
               {/* Authoritative Synchronized Countdown Readout */}
@@ -869,6 +1050,73 @@ export const GameStageView: React.FC<GameStageViewProps> = ({
               }}
             />
           </div>
+
+          {/* Active In-Question Lifelines Bar (Swap Question & +30s Extra Time) */}
+          {!isQuestionLocked && !answerRevealed && answeringTeam && (
+            <div className="px-6 py-3 bg-[#091526] border-b border-white/10 flex flex-wrap items-center justify-between gap-3 text-right">
+              <div className="text-xs font-bold text-slate-300 flex items-center gap-2">
+                <Sparkles className="w-4 h-4 text-[#C9A24D]" />
+                <span>وسائل المساعدة المتاحة لـ</span>
+                <strong className="text-[#F4D98E]">{answeringTeam.name}</strong>
+              </div>
+              <div className="flex flex-wrap items-center gap-2.5">
+                <button
+                  type="button"
+                  disabled={Boolean(answeringTeam.lifelines?.swapQuestionUsed) || swappingQuestion}
+                  onClick={async () => {
+                    if (swappingQuestion) return;
+                    setSwappingQuestion(true);
+                    try {
+                      const res = await onSwapQuestion();
+                      if (res.swapped) {
+                        setSelectedOption(null);
+                        setStatusFeedback(
+                          res.message || `تم تبديل السؤال لـ ${answeringTeam.name} بسؤال جديد غير مكرر!`
+                        );
+                      } else if (res.message) {
+                        setStatusFeedback(res.message);
+                      }
+                    } finally {
+                      setSwappingQuestion(false);
+                    }
+                  }}
+                  className={`px-3.5 py-2 rounded-xl border text-xs font-bold inline-flex items-center gap-1.5 transition-all ${
+                    answeringTeam.lifelines?.swapQuestionUsed
+                      ? 'bg-white/5 border-white/10 text-slate-500 cursor-not-allowed line-through'
+                      : 'bg-emerald-950/70 hover:bg-emerald-900/80 border-emerald-400/50 text-emerald-200 cursor-pointer'
+                  }`}
+                >
+                  {swappingQuestion ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Repeat2 className="w-3.5 h-3.5" />
+                  )}
+                  <span>
+                    {answeringTeam.lifelines?.swapQuestionUsed ? 'تبديل السؤال (مُستخدمة)' : 'تبديل السؤال'}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={Boolean(answeringTeam.lifelines?.extraTimeUsed)}
+                  onClick={async () => {
+                    await onAddExtraTime();
+                    setStatusFeedback(`تمت إضافة +30 ثانية إضافية لـ ${answeringTeam.name}!`);
+                  }}
+                  className={`px-3.5 py-2 rounded-xl border text-xs font-bold inline-flex items-center gap-1.5 transition-all ${
+                    answeringTeam.lifelines?.extraTimeUsed
+                      ? 'bg-white/5 border-white/10 text-slate-500 cursor-not-allowed line-through'
+                      : 'bg-sky-950/70 hover:bg-sky-900/80 border-sky-400/50 text-sky-200 cursor-pointer'
+                  }`}
+                >
+                  <Clock3 className="w-3.5 h-3.5" />
+                  <span>
+                    {answeringTeam.lifelines?.extraTimeUsed ? 'وقت إضافي +30 ث (مُستخدمة)' : 'وقت إضافي +30 ثانية'}
+                  </span>
+                </button>
+              </div>
+            </div>
+          )}
 
           {/* Transfer & Timeout Clear Alert Banners */}
           {currentPhase === 'second' && !isQuestionLocked && (
@@ -1172,26 +1420,98 @@ export const GameStageView: React.FC<GameStageViewProps> = ({
           </div>
         </div>
       ) : (
-        /* Category & Question Slots Board */
-        <div className="space-y-6">
-          <div className="flex flex-wrap items-center justify-between gap-2 text-right">
+        /* 6-Category × 6-Question (36 Questions) Split-Dual-Card Game Board */
+        <div className="space-y-5">
+          {/* Board Header & Active Team 2X Lifeline Control Bar */}
+          <div className="surface-card rounded-2xl p-4 sm:p-5 flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-4 text-right border border-[#E6DFD1]">
             <div>
-              <h2 className="font-display font-extrabold text-2xl text-[#0B192C]">لوحة جولات المسابقة</h2>
-              <p className="text-xs text-slate-600 mt-0.5">
-                الدور الحالي لـ <strong className="text-[#9B7729]">{boardTurnTeam?.name}</strong> — 60 ثانية للفريق الأول، وإذا لم يجب ينتقل السؤال للثاني 30 ثانية
+              <div className="flex items-center gap-2 flex-wrap">
+                <h2 className="font-display font-extrabold text-xl sm:text-2xl text-[#0B192C]">
+                  لوحة التنافس ({boardCategories.length} أقسام • {maxBoardQuestions} سؤالاً)
+                </h2>
+                <span className="px-2.5 py-1 rounded-lg bg-[#0B192C] text-[#F4D98E] text-xs font-bold inline-flex items-center gap-1.5">
+                  <span className="w-2 h-2 rounded-full bg-[#F4D98E] animate-pulse" />
+                  <span>دور {boardTurnTeam?.name}</span>
+                </span>
+              </div>
+              <p className="text-xs text-slate-600 mt-1">
+                كل مستوى نقاط يحتوي على بطاقة مزدوجة مقسومة إلى نصفين (سؤال 1 | سؤال 2) — 60 ثانية لصاحب الدور و30 ثانية للتحويل.
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => {
-                playSound?.('click');
-                onReturnHome();
-              }}
-              className="px-3.5 py-2 bg-white border border-[#E6DFD1] hover:bg-[#F3EFE6] text-xs font-bold text-[#0B192C] rounded-xl cursor-pointer"
-            >
-              حفظ والعودة للرئيسية
-            </button>
+
+            <div className="flex flex-wrap items-center gap-2.5">
+              {/* Arm 2X Double Points Lifeline before picking a card */}
+              {boardTurnTeam && (
+                <button
+                  type="button"
+                  disabled={Boolean(boardTurnTeam.lifelines?.doublePointsUsed)}
+                  onClick={() => {
+                    playSound?.('click');
+                    onToggleArmDoublePoints();
+                  }}
+                  className={`px-4 py-2.5 rounded-xl border font-extrabold text-xs inline-flex items-center gap-2 transition-all ${
+                    boardTurnTeam.lifelines?.doublePointsUsed
+                      ? 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed line-through'
+                      : isDoubleArmedForBoardTurn
+                        ? 'bg-[#C9A24D] border-[#9B7729] text-[#0B192C] shadow-[0_0_20px_rgba(201,162,77,0.55)] ring-2 ring-[#C9A24D]/50 cursor-pointer'
+                        : 'bg-[#0B192C] hover:bg-[#13253E] border-[#C9A24D]/60 text-[#F4D98E] cursor-pointer shadow-sm'
+                  }`}
+                >
+                  <Zap className="w-4 h-4" />
+                  <span>
+                    {boardTurnTeam.lifelines?.doublePointsUsed
+                      ? `مضاعفة 2X (${boardTurnTeam.name}: مُستخدمة)`
+                      : isDoubleArmedForBoardTurn
+                        ? `2X مُفعّلة لـ ${boardTurnTeam.name} — اختر بطاقة الآن!`
+                        : `تفعيل مضاعفة النقاط 2X لـ ${boardTurnTeam.name}`}
+                  </span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => {
+                  playSound?.('click');
+                  onReturnHome();
+                }}
+                className="px-3.5 py-2.5 bg-white border border-[#E6DFD1] hover:bg-[#F3EFE6] text-xs font-bold text-[#0B192C] rounded-xl cursor-pointer"
+              >
+                حفظ والعودة
+              </button>
+            </div>
           </div>
+
+          {isDoubleArmedForBoardTurn && boardTurnTeam && (
+            <div className="p-3.5 rounded-2xl bg-[#0B192C] border-2 border-[#C9A24D] text-[#F4D98E] text-xs font-bold flex items-center justify-between gap-3 text-right shadow-md">
+              <div className="flex items-center gap-2">
+                <Zap className="w-4 h-4 text-[#C9A24D] shrink-0" />
+                <span>
+                  وسيلة <strong>مضاعفة النقاط (2X)</strong> مفعّلة لـ <strong>{boardTurnTeam.name}</strong>! البطاقة التالية التي ستفتحها ستتضاعف قيمتها تلقائياً (20 ← 40 • 40 ← 80 • 60 ← 120).
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={onToggleArmDoublePoints}
+                className="px-3 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-white text-[11px] font-bold cursor-pointer shrink-0"
+              >
+                إلغاء التفعيل
+              </button>
+            </div>
+          )}
+
+          {/* Gentle notice when a category's bank reached 100% consumption and cycled oldest questions */}
+          {session.recycledCategories && session.recycledCategories.length > 0 && (
+            <div className="p-4 rounded-2xl bg-[#F7F1DF] border border-[#C9A24D]/60 text-[#0B192C] text-xs font-bold flex items-start gap-2.5 text-right">
+              <RefreshCw className="w-4 h-4 text-[#9B7729] shrink-0 mt-0.5" />
+              <span>
+                ملاحظة: اكتملت دورة جميع أسئلة{' '}
+                <strong>
+                  {session.recycledCategories.map((rc) => `«${rc.categoryName}»`).join('، ')}
+                </strong>{' '}
+                على هذا الجهاز مسبقاً، فتم تجديد الدورة تلقائياً بسحب أقدم الأسئلة المستهلكة لضمان استمرار اللعب.
+              </span>
+            </div>
+          )}
 
           {allBoardCompleted && (
             <div className="p-6 rounded-3xl bg-[#0B192C] text-white border-2 border-[#C9A24D] shadow-xl flex flex-col sm:flex-row items-center justify-between gap-4 text-right">
@@ -1200,9 +1520,11 @@ export const GameStageView: React.FC<GameStageViewProps> = ({
                   <Flag className="w-6 h-6" />
                 </div>
                 <div>
-                  <h3 className="font-display font-extrabold text-xl text-white">اكتملت جميع أسئلة اللوحة بنجاح!</h3>
+                  <h3 className="font-display font-extrabold text-xl text-white">
+                    اكتملت جميع أسئلة الجولة الـ {maxBoardQuestions}!
+                  </h3>
                   <p className="text-xs text-slate-300 mt-0.5">
-                    تمت الإجابة على كافة الأسئلة المعتمدة في الأقسام المختارة. انتقل الآن إلى منصة التتويج وإصدار الشهادات.
+                    تم حسم كافة أسئلة الأقسام الستة. اعرض الآن النتائج النهائية وإعلان الفريق الفائز.
                   </p>
                 </div>
               </div>
@@ -1215,66 +1537,183 @@ export const GameStageView: React.FC<GameStageViewProps> = ({
                 className="px-6 py-3 bg-[#C9A24D] hover:bg-[#D9B768] text-[#0B192C] font-display font-extrabold text-sm rounded-xl flex items-center gap-2 cursor-pointer shrink-0"
               >
                 <Sparkles className="w-4 h-4" />
-                <span>عرض النتائج ومنصة التتويج</span>
+                <span>إعلان الفائز وعرض النتائج</span>
               </button>
             </div>
           )}
 
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+          {/* Responsive 6-Category Matrix (6 cols on 2xl TV screens, 3x2 on desktop, 2x3 on tablet, 1 col on mobile) */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-6 gap-4">
             {boardCategories.map((cat) => {
-              const slots = getSlotQuestions(cat);
-              const remaining = slots.filter((q) => !session.occupiedSlots.includes(`${cat.id}:${q.id}`)).length;
-              const ownerTeam = session.teams.find((t) => (t.selectedCategories || []).includes(cat.id));
+              const catSlots = boardSlots.filter((s) => s.categoryId === cat.id);
+              const remaining = catSlots.filter((s) => s.status === 'available').length;
+              const imgSrc = resolveCategoryImage(cat);
+              const pickerTeam = session.teams.find((t) =>
+                (t.selectedCategories || []).includes(cat.id)
+              );
+
+              const tierLabels: Record<BoardPointTier, string> = {
+                20: 'سهل',
+                40: 'متوسط',
+                60: 'صعب',
+              };
 
               return (
-                <div key={cat.id} className="surface-card rounded-2xl p-5 space-y-4 text-right">
-                  <div className="flex items-center justify-between gap-2 border-b border-[#E6DFD1] pb-3">
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <span className="w-9 h-9 rounded-xl bg-[#0B192C] text-[#C9A24D] flex items-center justify-center shrink-0">
-                        <BrandIcon name={cat.iconUrl} className="w-4 h-4" />
-                      </span>
-                      <div className="min-w-0">
-                        <h3 className="font-display font-bold text-base text-[#0B192C] truncate">{cat.name}</h3>
-                        <span className="text-[11px] text-slate-500">
-                          {ownerTeam ? `اختيار: ${ownerTeam.name}` : cat.group || 'عام'}
+                <div
+                  key={cat.id}
+                  className="surface-card rounded-2xl overflow-hidden border border-[#E6DFD1] shadow-sm flex flex-col text-right"
+                >
+                  {/* Category Header Banner */}
+                  <div className="relative h-28 bg-[#0B192C] overflow-hidden">
+                    <img
+                      src={imgSrc}
+                      alt={cat.name}
+                      loading="lazy"
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover opacity-65"
+                      onError={(e) => {
+                        e.currentTarget.src = getBespokeCategoryImage(cat);
+                      }}
+                    />
+                    <div className="absolute inset-0 bg-gradient-to-t from-[#0B192C] via-[#0B192C]/55 to-transparent" />
+                    <div className="absolute inset-0 p-3 flex flex-col justify-between">
+                      <div className="flex items-center justify-between gap-1.5">
+                        <span className="w-7 h-7 rounded-lg bg-[#0B192C]/85 border border-[#C9A24D]/50 text-[#D9B768] flex items-center justify-center shrink-0">
+                          <BrandIcon name={cat.iconUrl} className="w-3.5 h-3.5" />
+                        </span>
+                        <span className="px-2 py-0.5 rounded-md bg-[#0B192C]/85 border border-white/15 text-[#D9B768] text-[10px] font-mono font-bold tabular-nums">
+                          {remaining} / {catSlots.length}
                         </span>
                       </div>
+                      <div>
+                        <h3 className="font-display font-extrabold text-sm sm:text-base text-white truncate">
+                          {cat.name}
+                        </h3>
+                        {pickerTeam ? (
+                          <div className="flex items-center gap-1.5 mt-0.5">
+                            <span
+                              className="w-2 h-2 rounded-full shrink-0"
+                              style={{ backgroundColor: pickerTeam.color || '#C9A24D' }}
+                            />
+                            <span className="text-[10px] font-bold text-slate-200 truncate">
+                              اختيار {pickerTeam.name}
+                            </span>
+                          </div>
+                        ) : (
+                          <span className="text-[10px] text-slate-300 truncate block">
+                            {cat.group || 'قسم ثقافي'}
+                          </span>
+                        )}
+                      </div>
                     </div>
-                    <span className="text-xs font-mono font-bold text-[#9B7729] tabular-nums shrink-0">
-                      متبقي {remaining}
-                    </span>
                   </div>
 
-                  {slots.length === 0 ? (
-                    <p className="text-xs text-slate-400 py-4 text-center">لا توجد أسئلة معتمدة في هذا القسم.</p>
-                  ) : (
-                    <div className="grid grid-cols-3 gap-2 max-h-[340px] overflow-y-auto custom-scrollbar pr-0.5">
-                      {slots.map((q, qIdx) => {
-                        const slotKey = `${cat.id}:${q.id}`;
-                        const used = session.occupiedSlots.includes(slotKey);
-                        const pts = computeQuestionPoints(q);
+                  {/* 3 Split Dual Cards per Category (20 / 40 / 60 — each split into سؤال 1 | سؤال 2) */}
+                  <div className="p-3 space-y-2.5 flex-1 bg-[#FAF7F2]/60">
+                    {catSlots.length === 0 ? (
+                      <p className="text-xs text-slate-400 py-8 text-center">لا توجد أسئلة معتمدة.</p>
+                    ) : (
+                      THREE_THIRTEEN_TIERS.map((tier) => {
+                        const pairSlots = catSlots.filter((s) => s.tierPoints === tier).slice(0, 2);
+                        if (pairSlots.length === 0) return null;
+                        const displayTierPts = isDoubleArmedForBoardTurn ? tier * 2 : tier;
+                        const bothClosed = pairSlots.every((s) => s.status !== 'available');
+
                         return (
-                          <button
-                            key={q.id}
-                            type="button"
-                            disabled={used}
-                            onClick={() => {
-                              playSound?.('click');
-                              onSelectQuestion(cat.id, q.id);
-                            }}
-                            className={`py-3 px-2 rounded-xl border text-center transition-all ${
-                              used
-                                ? 'bg-[#F3EFE6] border-[#E6DFD1] text-slate-400 line-through cursor-not-allowed'
-                                : 'bg-[#FAF7F2] hover:bg-[#0B192C] hover:text-white border-[#E6DFD1] hover:border-[#C9A24D] text-[#0B192C] cursor-pointer shadow-xs'
+                          <div
+                            key={tier}
+                            className={`rounded-xl border overflow-hidden transition-all ${
+                              bothClosed
+                                ? 'border-slate-200/80 bg-slate-100/60'
+                                : isDoubleArmedForBoardTurn
+                                  ? 'border-[#C9A24D] bg-white shadow-[0_0_12px_rgba(201,162,77,0.22)]'
+                                  : 'border-[#E6DFD1] bg-white shadow-xs'
                             }`}
                           >
-                            <div className="font-mono font-extrabold text-base tabular-nums">{pts}</div>
-                            <div className="text-[10px] opacity-75">سؤال {qIdx + 1}</div>
-                          </button>
+                            {/* Tier Split-Card Header */}
+                            <div
+                              className={`px-2.5 py-1 flex items-center justify-between text-[11px] font-extrabold border-b ${
+                                bothClosed
+                                  ? 'bg-slate-200/70 border-slate-200 text-slate-500'
+                                  : isDoubleArmedForBoardTurn
+                                    ? 'bg-[#0B192C] border-[#C9A24D]/50 text-[#F4D98E]'
+                                    : 'bg-[#F3EFE6]/90 border-[#E6DFD1] text-[#0B192C]'
+                              }`}
+                            >
+                              <span className="font-mono tabular-nums flex items-center gap-1">
+                                <span>{displayTierPts} نقطة</span>
+                                {isDoubleArmedForBoardTurn && !bothClosed && (
+                                  <span className="px-1 py-0.2 rounded bg-[#C9A24D] text-[#0B192C] text-[9px] font-extrabold">
+                                    2X
+                                  </span>
+                                )}
+                              </span>
+                              <span className="text-[10px] opacity-75">{tierLabels[tier]}</span>
+                            </div>
+
+                            {/* Split Dual Halves: سؤال 1 | سؤال 2 */}
+                            <div className="grid grid-cols-2 divide-x divide-x-reverse divide-[#E6DFD1]">
+                              {pairSlots.map((slot, halfIdx) => {
+                                const isAnswered = slot.status === 'answered';
+                                const isMissed = slot.status === 'missed';
+                                const isClosed = isAnswered || isMissed;
+                                const halfLabel = halfIdx === 0 ? 'سؤال 1' : 'سؤال 2';
+
+                                if (isAnswered) {
+                                  return (
+                                    <div
+                                      key={slot.slotKey}
+                                      className="py-2.5 px-1.5 text-center text-white flex flex-col items-center justify-center gap-0.5 select-none min-h-[62px]"
+                                      style={{
+                                        backgroundColor: slot.wonByTeamColor || '#0F766E',
+                                      }}
+                                    >
+                                      <CheckCircle2 className="w-3.5 h-3.5 shrink-0 opacity-95" />
+                                      <span className="text-[10px] font-extrabold truncate max-w-full px-0.5">
+                                        {slot.wonByTeamName || 'مُجابة'}
+                                      </span>
+                                    </div>
+                                  );
+                                }
+
+                                if (isMissed) {
+                                  return (
+                                    <div
+                                      key={slot.slotKey}
+                                      className="py-2.5 px-1.5 bg-slate-200/85 text-slate-500 text-center flex flex-col items-center justify-center gap-0.5 select-none min-h-[62px]"
+                                    >
+                                      <XCircle className="w-3.5 h-3.5 shrink-0 opacity-70" />
+                                      <span className="text-[10px] font-bold">لم يُحل</span>
+                                    </div>
+                                  );
+                                }
+
+                                return (
+                                  <button
+                                    key={slot.slotKey}
+                                    type="button"
+                                    disabled={isClosed}
+                                    onClick={() => {
+                                      playSound?.('click');
+                                      onSelectQuestion(slot.categoryId, slot.questionId);
+                                    }}
+                                    className="group py-2.5 px-1.5 bg-white hover:bg-[#0B192C] text-[#0B192C] hover:text-white text-center transition-colors cursor-pointer flex flex-col items-center justify-center gap-0.5 min-h-[62px]"
+                                  >
+                                    <span className="font-mono font-extrabold text-base tabular-nums leading-none group-hover:text-[#F4D98E]">
+                                      {displayTierPts}
+                                    </span>
+                                    <span className="text-[10px] font-bold text-slate-500 group-hover:text-slate-200">
+                                      {halfLabel}
+                                    </span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
                         );
-                      })}
-                    </div>
-                  )}
+                      })
+                    )}
+                  </div>
                 </div>
               );
             })}

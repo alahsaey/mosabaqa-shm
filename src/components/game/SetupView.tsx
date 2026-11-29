@@ -111,9 +111,9 @@ export const SetupView: React.FC<SetupViewProps> = ({
             <Layers className="w-5 h-5 text-[#9B7729]" />
           </div>
           <div>
-            <div className="text-xs text-slate-500 font-semibold">الأقسام المطلوبة</div>
+            <div className="text-xs text-slate-500 font-semibold">هيكل لوحة الجولة</div>
             <div className="text-sm font-bold text-[#0B192C]">
-              {competitionConfig.categoriesPerTeam} أقسام لكل فريق
+              6 أقسام (3 لكل فريق) • 36 سؤالاً
             </div>
           </div>
         </div>
@@ -123,9 +123,9 @@ export const SetupView: React.FC<SetupViewProps> = ({
             <Clock className="w-5 h-5 text-[#9B7729]" />
           </div>
           <div>
-            <div className="text-xs text-slate-500 font-semibold">توقيت السؤال</div>
+            <div className="text-xs text-slate-500 font-semibold">التوقيت ووسائل المساعدة</div>
             <div className="text-sm font-bold text-[#0B192C] tabular-nums">
-              60 ث للأول • 30 ث للثاني
+              60 ث / 30 ث • 3 وسائل (2X • تبديل • +30 ث)
             </div>
           </div>
         </div>
@@ -135,11 +135,9 @@ export const SetupView: React.FC<SetupViewProps> = ({
             <Trophy className="w-5 h-5 text-[#9B7729]" />
           </div>
           <div>
-            <div className="text-xs text-slate-500 font-semibold">نظام النقاط</div>
+            <div className="text-xs text-slate-500 font-semibold">مستويات البطاقات المزدوجة</div>
             <div className="text-sm font-bold text-[#0B192C]">
-              {scoringSettings.deductOnWrong
-                ? `صحيح +${scoringSettings.correctBonus} مكافأة • خصم ${scoringSettings.wrongDeductionAmount} عند الخطأ`
-                : `احتساب نقاط السؤال${scoringSettings.correctBonus > 0 ? ` + مكافأة ${scoringSettings.correctBonus}` : ''} دون خصم`}
+              20 / 40 / 60 (سؤالان لكل مستوى){scoringSettings.correctBonus > 0 ? ` (+${scoringSettings.correctBonus})` : ''}
             </div>
           </div>
         </div>
