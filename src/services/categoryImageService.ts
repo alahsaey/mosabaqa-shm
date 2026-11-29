@@ -1,4 +1,5 @@
 import { getAdminAuthHeaders } from '../lib/adminAuthHeaders';
+import { BRAND_ASSETS, getBespokeCategoryImage } from '../lib/assets';
 
 export interface CategoryPromptInput {
   name: string;
@@ -195,55 +196,65 @@ function preloadImageUrl(url: string, timeoutMs = 28000): Promise<void> {
   });
 }
 
-function buildPollinationsUrl(prompt: string, seed: number, model?: string): string {
-  const cleanPrompt = prompt.replace(/\s+/g, ' ').trim().slice(0, 460);
-  const params = new URLSearchParams({
-    width: '960',
-    height: '720',
-    nologo: 'true',
-    enhance: 'true',
-    seed: String(seed),
-  });
-  if (model) {
-    params.set('model', model);
-  }
-  return `https://image.pollinations.ai/prompt/${encodeURIComponent(cleanPrompt)}?${params.toString()}`;
-}
+const LOCAL_HERITAGE_GALLERY: string[] = [
+  BRAND_ASSETS.categoryProphet,
+  BRAND_ASSETS.categoryNehj,
+  BRAND_ASSETS.categoryZahra,
+  BRAND_ASSETS.categoryImams,
+  BRAND_ASSETS.categoryRisalat,
+  BRAND_ASSETS.categoryQuran,
+  BRAND_ASSETS.categoryFigures,
+  BRAND_ASSETS.categoryIslamicGeography,
+];
 
 /**
- * Generates a unique, theme-aligned Islamic-heritage AI cover image for a category
- * using Gemini-crafted prompt (when backend is available) + Pollinations instant image API.
+ * Selects a crisp, reliable local Islamic-heritage cover artwork for a category
+ * without calling external rate-limited generators (e.g., Pollinations.ai).
  */
 export async function generateAICategoryImage(
-  input: CategoryPromptInput & { seed?: number }
+  input: CategoryPromptInput & { seed?: number; currentImageUrl?: string }
 ): Promise<GeneratedCategoryImageResult> {
   if (!input.name || !input.name.trim()) {
-    throw new Error('يرجى كتابة اسم القسم أولاً لتوليد صورة متوافقة معه.');
+    throw new Error('يرجى كتابة اسم القسم أولاً لاختيار غلاف متوافق معه.');
   }
 
   const seed = input.seed ?? Math.floor(100000 + Math.random() * 899999);
-  const { prompt, usedGeminiPrompt } = await craftCategoryVisualPrompt(input);
+  const prompt = buildLocalCategoryVisualPrompt(input);
 
-  const primaryUrl = buildPollinationsUrl(prompt, seed, 'flux');
-  try {
-    await preloadImageUrl(primaryUrl, 30000);
-    return { imageUrl: primaryUrl, prompt, seed, usedGeminiPrompt };
-  } catch {
-    // Retry once with standard default model and a fresh seed
-    const fallbackSeed = seed + 17;
-    const retryUrl = buildPollinationsUrl(prompt, fallbackSeed);
-    await preloadImageUrl(retryUrl, 30000);
-    return { imageUrl: retryUrl, prompt, seed: fallbackSeed, usedGeminiPrompt };
+  const primaryArt = getBespokeCategoryImage({
+    name: input.name,
+    description: input.description,
+    group: input.group,
+  });
+
+  // If refreshing an already-applied local artwork, rotate cleanly through the curated local gallery
+  let chosenUrl = primaryArt;
+  if (input.currentImageUrl && input.currentImageUrl === primaryArt) {
+    const idx = LOCAL_HERITAGE_GALLERY.indexOf(primaryArt);
+    chosenUrl =
+      LOCAL_HERITAGE_GALLERY[(idx + 1 + (seed % (LOCAL_HERITAGE_GALLERY.length - 1))) % LOCAL_HERITAGE_GALLERY.length];
   }
+
+  return {
+    imageUrl: chosenUrl,
+    prompt,
+    seed,
+    usedGeminiPrompt: false,
+  };
 }
 
 /**
  * Validates an external HTTP/HTTPS image URL and verifies that it loads cleanly.
+ * Explicitly blocks rate-limited Pollinations.ai URLs that display error banners.
  */
 export async function validateExternalImageUrl(rawUrl: string): Promise<string> {
   const trimmed = rawUrl.trim();
   if (!trimmed) {
     throw new Error('يرجى إدخال رابط الصورة أولاً.');
+  }
+
+  if (/pollinations\.ai/i.test(trimmed)) {
+    throw new Error('روابط pollinations.ai محظورة لأنها تعرض رسائل خطأ بدل الصورة. يرجى استخدام صورة مرفوعة أو رابط مباشر موثوق.');
   }
 
   let parsed: URL;

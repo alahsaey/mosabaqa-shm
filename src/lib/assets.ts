@@ -72,6 +72,8 @@ const LEGACY_URL_MARKERS = [
   'unsplash.com',
   'flaticon.com',
   'icons8.com',
+  'pollinations.ai',
+  'image.pollinations',
 ];
 
 export interface CategoryImageDescriptor {

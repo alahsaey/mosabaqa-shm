@@ -1170,6 +1170,104 @@ async function startServer() {
     }
   });
 
+  // Server-verified Firebase Google ID Token -> Admin Session Exchange
+  app.post("/api/auth/google-session", async (req, res) => {
+    try {
+      const idToken = typeof req.body?.idToken === "string" ? req.body.idToken.trim() : "";
+      if (!idToken) {
+        return res.status(400).json({ error: "رمز تحقق Google غير موجود." });
+      }
+
+      const firebaseCfgPath = path.join(process.cwd(), "firebase-applet-config.json");
+      let apiKey = process.env.VITE_FIREBASE_API_KEY || "";
+      if (!apiKey && fs.existsSync(firebaseCfgPath)) {
+        try {
+          const parsedCfg = JSON.parse(fs.readFileSync(firebaseCfgPath, "utf-8"));
+          apiKey = String(parsedCfg?.apiKey || "").trim();
+        } catch {}
+      }
+
+      if (!apiKey) {
+        return res.status(503).json({ error: "إعدادات مصادقة Firebase غير مكتملة على الخادم." });
+      }
+
+      const verifyRes = await fetch(
+        `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(apiKey)}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ idToken }),
+        }
+      );
+
+      if (!verifyRes.ok) {
+        return res.status(401).json({ error: "جلسة Google غير صالحة أو منتهية الصلاحية." });
+      }
+
+      const verifyData: any = await verifyRes.json();
+      const userRecord = Array.isArray(verifyData?.users) ? verifyData.users[0] : null;
+      const verifiedEmail = String(userRecord?.email || "").trim().toLowerCase();
+      const emailVerified = Boolean(userRecord?.emailVerified);
+
+      if (!verifiedEmail || !emailVerified) {
+        return res.status(403).json({ error: "يجب استخدام حساب Google موثّق البريد الإلكتروني." });
+      }
+
+      const OWNER_EMAIL = "alahsaey@gmail.com";
+      const isOwnerEmail = verifiedEmail === OWNER_EMAIL;
+
+      const serverUsers = loadServerUsers();
+      const emailPrefix = verifiedEmail.split("@")[0].toLowerCase();
+      const matchedUser =
+        (isOwnerEmail
+          ? serverUsers.find((u) => u.username.toLowerCase() === SUPER_ADMIN_USERNAME)
+          : null) ||
+        serverUsers.find(
+          (u) =>
+            u.username.toLowerCase() === verifiedEmail ||
+            u.username.toLowerCase() === emailPrefix
+        );
+
+      if (!isOwnerEmail && (!matchedUser || !matchedUser.isActive)) {
+        return res.status(403).json({
+          error: `الحساب (${verifiedEmail}) غير مخوّل للدخول إلى لوحة الإدارة.`,
+        });
+      }
+
+      const resolvedUserId = matchedUser?.id || (isOwnerEmail ? SUPER_ADMIN_USER_ID : `google_${userRecord.localId}`);
+      const resolvedUsername = matchedUser?.username || (isOwnerEmail ? SUPER_ADMIN_USERNAME : emailPrefix);
+      const resolvedFullName =
+        matchedUser?.fullName || String(userRecord?.displayName || "").trim() || resolvedUsername;
+      const resolvedRole = isOwnerEmail ? "super_admin" : matchedUser?.role || "admin";
+
+      const jti = crypto.randomBytes(16).toString("hex");
+      const exp = Date.now() + 12 * 3600 * 1000;
+      const adminSessionToken = signToken({
+        jti,
+        userId: resolvedUserId,
+        username: resolvedUsername,
+        fullName: resolvedFullName,
+        role: resolvedRole,
+        authMethod: "google",
+        exp,
+      });
+
+      return res.json({
+        authenticated: true,
+        userId: resolvedUserId,
+        username: resolvedUsername,
+        fullName: resolvedFullName,
+        role: resolvedRole,
+        firebaseEmail: verifiedEmail,
+        adminSessionToken,
+        expiresAt: exp,
+      });
+    } catch (err: any) {
+      console.error("[AUTH] google-session error:", err);
+      return res.status(500).json({ error: "تعذر التحقق من جلسة Google حالياً." });
+    }
+  });
+
   // Server-authoritative Users Management API (strictly protected by super_admin)
   app.get("/api/auth/users", requireAdminAuth, requireSuperAdmin, (_req, res) => {
     const users = loadServerUsers().map(toPublicServerUser);
@@ -1694,9 +1792,11 @@ async function startServer() {
     }
 
     const {
+      categoryId = "",
       categoryName,
-      categoryDescription,
-      approvedSources,
+      categoryDescription = "",
+      categoryGroup = "",
+      approvedSources = [],
       difficulty = "medium",
       questionTypes = ["multiple_choice"],
       count = 5,
@@ -1704,15 +1804,26 @@ async function startServer() {
       letter,
       scoringSettings,
       autoApproveVerifiedAI = false,
+      strictDomainLock = true,
+      allowTopicGroundedGeneration = false,
+      tierDistribution,
     } = req.body || {};
 
-    if (!categoryName || !Array.isArray(approvedSources)) {
-      return res.status(400).json({ error: "يجب تحديد القسم والمصادر الشيعية المعتمدة أولاً." });
+    const cleanCategoryName = String(categoryName || "").trim();
+    const cleanCategoryDesc = String(categoryDescription || "").trim();
+    const cleanCategoryGroup = String(categoryGroup || "").trim();
+    const cleanCategoryId = String(categoryId || "").trim();
+
+    if (!cleanCategoryName) {
+      return res.status(400).json({ error: "يجب تحديد اسم القسم أولاً قبل توليد الأسئلة." });
     }
 
     // Strict Whitelist Filtering: Keep ONLY approved sources
-    const whitelist = approvedSources.filter((s: any) => s && s.isApproved === true && (s.url || s.verifiedExcerpt));
-    if (whitelist.length === 0) {
+    const whitelist = Array.isArray(approvedSources)
+      ? approvedSources.filter((s: any) => s && s.isApproved === true && (s.url || s.verifiedExcerpt))
+      : [];
+
+    if (whitelist.length === 0 && !allowTopicGroundedGeneration) {
       return res.json({
         insufficientSource: true,
         message: "لا توجد مصادر شيعية معتمدة ومفعلة مرتبطة بهذا القسم أو مختارة للتوليد. يمنع التوليد دون مصدر معتمد.",
@@ -1720,7 +1831,7 @@ async function startServer() {
       });
     }
 
-    // Gather verified readable excerpts from each approved source (never rely on general LLM memory)
+    // Gather verified readable excerpts from each approved source when available
     const corpusParts: {
       id: string;
       name: string;
@@ -1750,16 +1861,32 @@ async function startServer() {
       }
     }
 
-    if (corpusParts.length === 0) {
+    const useTopicLockedMode = corpusParts.length === 0 && Boolean(allowTopicGroundedGeneration);
+
+    if (corpusParts.length === 0 && !useTopicLockedMode) {
       return res.json({
         insufficientSource: true,
         message:
-          "المصدر المعتمد المختار لا يحتوي على نص مقروء كافٍ أو حظر الجلب الآلي، ولا يوجد نص موثق مضاف له. يرجى إضافة النص الموثق للمصدر في (إدارة المصادر المعتمدة) ثم إعادة المحاولة.",
+          "المصدر المعتمد المختار لا يحتوي على نص مقروء كافٍ أو حظر الجلب الآلي، ولا يوجد نص موثق مضاف له. يرجى إضافة النص الموثق للمصدر في (إدارة المصادر المعتمدة) أو استخدام زر «إعادة توليد أسئلة هذا القسم بدقة 🎯».",
         questions: [],
       });
     }
 
-    const clampedCount = Math.min(Math.max(Number(count) || 5, 1), 15);
+    const hasTierDist =
+      tierDistribution &&
+      typeof tierDistribution === "object" &&
+      (Number(tierDistribution.easy) > 0 ||
+        Number(tierDistribution.medium) > 0 ||
+        Number(tierDistribution.hard) > 0);
+
+    const easyTarget = hasTierDist ? Math.min(Math.max(Number(tierDistribution.easy) || 0, 0), 8) : 0;
+    const mediumTarget = hasTierDist ? Math.min(Math.max(Number(tierDistribution.medium) || 0, 0), 8) : 0;
+    const hardTarget = hasTierDist ? Math.min(Math.max(Number(tierDistribution.hard) || 0, 0), 8) : 0;
+
+    const clampedCount = hasTierDist
+      ? Math.min(Math.max(easyTarget + mediumTarget + hardTarget, 3), 18)
+      : Math.min(Math.max(Number(count) || 5, 1), 15);
+
     const pointByDiff: Record<string, number> = {
       easy: Number(scoringSettings?.easyPoints) || 20,
       medium: Number(scoringSettings?.mediumPoints) || 40,
@@ -1777,28 +1904,51 @@ async function startServer() {
       )
       .join("\n\n");
 
-    const systemInstruction = `أنت محرر علمي وباحث متخصص حصراً في التراث الإسلامي الشيعي الإثني عشري وإعداد أسئلة المسابقات الثقافية التلفزيونية الرصينة.
-قواعد صارمة لا تقبل الاستثناء:
-1. اعتمد حصراً وبشكل مطلق على "النصوص المستخرجة الموثقة" من المصادر الشيعية المعتمدة المرفقة أدناه فقط.
-2. يُمنع منعاً باتاً الاعتماد على الذاكرة العامة أو مواقع غير شيعية أو منتديات أو أي معلومة غير واردة نصياً في المصادر المرفقة.
-3. يُمنع منعاً باتاً اختلاق الأحاديث أو الروايات أو خلط روايتين أو استنتاج حكم أو واقعة غير مصرح بها في النص.
-4. إذا لم يكفِ النص المرفق لتوليد العدد المطلوب من الأسئلة الموثقة بدقة، فأخرج فقط الأسئلة التي يثبتها النص، واضبط insufficientSource: true مع ذكر السبب في insufficientReason.
-5. إذا تضمنت المعلومة رواية ضعيفة أو مسألة خلافية بين الفقهاء/المؤرخين، اضبط needsManualVerification: true واكتب تنبيهاً في verificationNote.
-6. التدرج الموضوعي في الصعوبة:
-   - easy: حقيقة واضحة ومباشرة من النص.
-   - medium: ربط تفصيل أو سياق متوسط الدقة.
-   - hard: تفصيل علمي أو تاريخي أو عقدي/فقهي دقيق.
-   - expert: مسألة معمقة أو نص دقيق من المتن.
-7. أدرج مع كل سؤال: sourceName و sourceUrl (مطابقين تماماً لأحد المصادر المرفقة)، volumePageOrHadith (إن وجد في النص أو اسم الباب/الموضوع)، و originalExcerpt (مقتبس حرفي دقيق من النص المرفق يثبت الإجابة).`;
+    const domainLockClause = strictDomainLock
+      ? `قفل الموضوع الإلزامي الصارم (Strict Domain Lock):
+- أنت خبير متخصص حصراً في موضوع القسم: "${cleanCategoryName}"${cleanCategoryDesc ? ` — الوصف: (${cleanCategoryDesc})` : ""}${cleanCategoryGroup ? ` — التصنيف: (${cleanCategoryGroup})` : ""}.
+- يُمنع منعاً باتاً كتابة أي سؤال خارج هذا النطاق الضيق والمحدد!
+- يُمنع منعاً باتاً توليد أسئلة ثقافة عامة عشوائية (مثل الأهرامات أو الفراعنة أو عواصم أو معلومات لا علاقة لها بالقسم "${cleanCategoryName}").
+- كل سؤال وإجابة وخيارات وتلميح يجب أن يكون مرتبطاً ارتباطاً مباشراً ووثيقاً بـ "${cleanCategoryName}" وحده.`
+      : "";
 
-    const prompt = `المطلوب توليد ${clampedCount} سؤالاً ثقافياً لقسم: "${categoryName}"${categoryDescription ? ` (${categoryDescription})` : ""}.
-مستوى الصعوبة المطلوب: ${difficulty}.
+    const tierProgressionRules = hasTierDist
+      ? `التوزيع الإلزامي الحقيقي لمستويات الصعوبة (إجمالي ${clampedCount} سؤالاً):
+- ${easyTarget} أسئلة بمستوى "easy" (${pointByDiff.easy} نقطة): حقائق أساسية ومشهورة ومباشرة في صلب موضوع "${cleanCategoryName}".
+- ${mediumTarget} أسئلة بمستوى "medium" (${pointByDiff.medium} نقطة): أحداث وشخصيات وتفاصيل متوسطة العمق داخل موضوع "${cleanCategoryName}".
+- ${hardTarget} أسئلة بمستوى "hard" (${pointByDiff.hard} نقطة): تفاصيل دقيقة ومعمّقة للمختصين في موضوع "${cleanCategoryName}".`
+      : `التدرج الموضوعي في الصعوبة:
+- easy (${pointByDiff.easy} نقطة): حقيقة أساسية واضحة ومباشرة في "${cleanCategoryName}".
+- medium (${pointByDiff.medium} نقطة): ربط تفصيل أو سياق متوسط الدقة داخل "${cleanCategoryName}".
+- hard (${pointByDiff.hard} نقطة): تفصيل علمي أو تاريخي أو تخصصي دقيق داخل "${cleanCategoryName}".
+- expert (${pointByDiff.expert} نقطة): مسألة معمقة أو تفصيل نادر داخل "${cleanCategoryName}".`;
+
+    const systemInstruction = useTopicLockedMode
+      ? `أنت محرر علمي ومُعدّ أسئلة مسابقات تلفزيونية رصينة متخصص حصراً في موضوع: "${cleanCategoryName}"${cleanCategoryDesc ? ` (${cleanCategoryDesc})` : ""}.
+${domainLockClause}
+قواعد صارمة لا تقبل الاستثناء:
+1. التزم بدقة تامة بموضوع "${cleanCategoryName}" فقط، وتحرَّ الصحة التاريخية والعلمية والدينية (وفق المدرسة الإسلامية الشيعية الإثني عشرية عند تناول المواضيع الدينية أو التاريخية الإسلامية).
+2. صُغ أسئلة مشوّقة وواضحة ومناسبة للعرض التلفزيوني، مع إجابة واحدة دقيقة لا تحتمل اللبس، وأربعة خيارات منطقية ومتقاربة في أسئلة الاختيار من متعدد.
+3. يُمنع منعاً باتاً تضمين أي روابط صور أو أوصاف صور في الأسئلة النصية.
+4. ${tierProgressionRules}
+5. أدرج مع كل سؤال: sourceName (اسم المرجع/العمل/الكتاب الموثوق المرتبط بالموضوع)، volumePageOrHadith (اسم الفصل أو الحلقة أو الباب/الموضوع)، و originalExcerpt (توضيح أو مستند موجز يثبت صحة الإجابة بدقة).`
+      : `أنت محرر علمي وباحث متخصص حصراً في التراث الإسلامي الشيعي الإثني عشري وإعداد أسئلة المسابقات الثقافية التلفزيونية الرصينة.
+${domainLockClause}
+قواعد صارمة لا تقبل الاستثناء:
+1. اعتمد حصراً وبشكل مطلق على "النصوص المستخرجة الموثقة" من المصادر الشيعية المعتمدة المرفقة أدناه، بشرط أن يكون كل سؤال مرتبطاً ارتباطاً مباشراً بموضوع القسم "${cleanCategoryName}" فقط!
+2. يُمنع منعاً باتاً الاعتماد على مواقع غير معتمدة أو اختلاق الروايات أو خلط روايتين أو كتابة أسئلة خارج موضوع القسم "${cleanCategoryName}".
+3. إذا لم تتطابق النصوص المرفقة مع موضوع القسم "${cleanCategoryName}" أو لم تكفِ لتوليد العدد المطلوب، فأخرج فقط الأسئلة المطابقة للقسم والمثبتة بالنص، واضبط insufficientSource: true مع ذكر السبب في insufficientReason.
+4. إذا تضمنت المعلومة رواية ضعيفة أو مسألة خلافية بين الفقهاء/المؤرخين، اضبط needsManualVerification: true واكتب تنبيهاً في verificationNote.
+5. ${tierProgressionRules}
+6. أدرج مع كل سؤال: sourceName و sourceUrl (مطابقين تماماً لأحد المصادر المرفقة)، volumePageOrHadith (إن وجد في النص أو اسم الباب/الموضوع)، و originalExcerpt (مقتبس حرفي دقيق من النص المرفق يثبت الإجابة).`;
+
+    const prompt = `المطلوب توليد ${clampedCount} سؤالاً ثقافياً دقيقاً ومقفولاً حصراً على موضوع القسم: "${cleanCategoryName}"${cleanCategoryDesc ? ` — (${cleanCategoryDesc})` : ""}${cleanCategoryGroup ? ` — التصنيف: (${cleanCategoryGroup})` : ""}.
+${hasTierDist ? `التوزيع المطلوب بالضبط: ${easyTarget} سهل (easy) + ${mediumTarget} متوسط (medium) + ${hardTarget} صعب (hard).` : `مستوى الصعوبة المطلوب: ${difficulty}.`}
 أنماط الأسئلة المسموحة: ${Array.isArray(questionTypes) && questionTypes.length > 0 ? questionTypes.join("، ") : "multiple_choice"}.
 ${letter ? `شرط الحرف: يجب أن تبدأ الإجابة بحرف (${letter}).` : ""}
+تأكيد إلزامي: كل سؤال يجب أن يكون حصراً عن "${cleanCategoryName}" ولا يُسمح بأي سؤال عام أو خارج الموضوع.
 ${existingQuestions.length > 0 ? `\nأسئلة موجودة مسبقاً (يمنع تكرارها أو التشابه معها):\n- ${existingQuestions.slice(-80).join("\n- ")}` : ""}
-
-المصادر الشيعية المعتمدة المسموح الاستناد إليها فقط:
-${sourcesBundleText}`;
+${useTopicLockedMode ? "" : `\nالمصادر الشيعية المعتمدة المسموح الاستناد إليها فقط:\n${sourcesBundleText}`}`;
 
     try {
       const response = await callGeminiWithRetry(() =>
@@ -1840,7 +1990,6 @@ ${sourcesBundleText}`;
                       "answer",
                       "difficulty",
                       "sourceName",
-                      "sourceUrl",
                       "originalExcerpt",
                     ],
                   },
@@ -1867,20 +2016,29 @@ ${sourcesBundleText}`;
         const srcUrl = String(rawQ.sourceUrl || "").trim();
         const srcName = String(rawQ.sourceName || "").trim();
 
-        if (!text || !answer || excerpt.length < 15) continue;
+        if (!text || !answer || excerpt.length < 10) continue;
         if (existingSet.has(text.toLowerCase())) continue;
 
-        // Enforce strict whitelist match on source
-        const matchedSource = corpusParts.find(
-          (c) =>
-            (srcUrl && c.url.trim().toLowerCase() === srcUrl.toLowerCase()) ||
-            c.name.trim().toLowerCase() === srcName.toLowerCase()
-        );
-        if (!matchedSource && allowedSourceUrls.size > 0 && !allowedSourceNames.has(srcName.toLowerCase())) {
-          continue;
+        let finalSourceName = srcName || `مراجع قسم ${cleanCategoryName}`;
+        let finalSourceUrl = "";
+        let finalSourceId = "";
+
+        if (!useTopicLockedMode) {
+          // Enforce strict whitelist match on source when operating in source-corpus mode
+          const matchedSource = corpusParts.find(
+            (c) =>
+              (srcUrl && c.url.trim().toLowerCase() === srcUrl.toLowerCase()) ||
+              c.name.trim().toLowerCase() === srcName.toLowerCase()
+          );
+          if (!matchedSource && allowedSourceUrls.size > 0 && !allowedSourceNames.has(srcName.toLowerCase())) {
+            continue;
+          }
+          const finalSource = matchedSource || corpusParts[0];
+          finalSourceName = finalSource.name;
+          finalSourceUrl = finalSource.url;
+          finalSourceId = finalSource.id;
         }
 
-        const finalSource = matchedSource || corpusParts[0];
         const diff = ["easy", "medium", "hard", "expert"].includes(rawQ.difficulty) ? rawQ.difficulty : difficulty;
         const qType = rawQ.questionType || "multiple_choice";
 
@@ -1902,17 +2060,19 @@ ${sourcesBundleText}`;
 
         existingSet.add(text.toLowerCase());
         validQuestions.push({
+          categoryId: cleanCategoryId || undefined,
           text,
           questionType: qType,
           answer,
           options: cleanOptions,
           difficulty: diff,
           points: pointByDiff[diff] || 40,
-          source: finalSource.name,
-          sourceName: finalSource.name,
-          sourceUrl: finalSource.url,
-          sourceId: finalSource.id,
-          volumePageOrHadith: String(rawQ.volumePageOrHadith || "").trim() || "مراجعة المرجع المعتمد",
+          imageUrl: "", // Never attach random/auto-generated images to text questions
+          source: finalSourceName,
+          sourceName: finalSourceName,
+          sourceUrl: finalSourceUrl,
+          sourceId: finalSourceId || undefined,
+          volumePageOrHadith: String(rawQ.volumePageOrHadith || "").trim() || `تخصص: ${cleanCategoryName}`,
           originalExcerpt: excerpt,
           hint: String(rawQ.hint || "").trim(),
           needsManualVerification: needsManual,
@@ -1926,7 +2086,7 @@ ${sourcesBundleText}`;
           insufficientSource: true,
           message:
             parsed.insufficientReason ||
-            "النصوص المتوفرة في المصدر المعتمد غير كافية لصياغة أسئلة جديدة مطابقة للشروط دون تكرار.",
+            `تعذر توليد أسئلة جديدة مطابقة لموضوع القسم «${cleanCategoryName}» دون تكرار.`,
           questions: [],
         });
       }
@@ -2978,8 +3138,7 @@ ${compactTimedTranscript}`;
             `- STRICTLY NO human figures, NO people, NO faces, NO silhouettes of persons, NO legible text overlays, NO watermarks.`,
           ].join("\n"),
           config: {
-            thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
-            temperature: 0.7,
+            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
           },
         })
       );

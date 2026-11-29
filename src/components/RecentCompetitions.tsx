@@ -11,7 +11,12 @@ import {
   CheckCircle2,
   XCircle
 } from 'lucide-react';
-import { dataService, DBGameSession } from '../lib/dataService';
+import {
+  dataService,
+  DBGameSession,
+  getSessionRoundCategoryNames,
+  isMeaningfulCompetitionSession,
+} from '../lib/dataService';
 import { Skeleton } from './ui/Skeleton';
 
 interface RecentCompetitionsProps {
@@ -28,10 +33,8 @@ export default function RecentCompetitions({ onBack, isAdmin, currentUserId, pla
 
   useEffect(() => {
     const unsub = dataService.subscribeGameSessions(isAdmin, currentUserId, (data) => {
-      // Filter out inactive sessions (where all teams have 0 score)
-      const activeSessions = data.filter(s => 
-        s.teams?.some(t => t.score > 0)
-      );
+      // Filter out zero-score / unstarted trial sessions
+      const activeSessions = data.filter((s) => isMeaningfulCompetitionSession(s));
 
       if (activeSessions.length > 0) {
         // Find the most recent date available among active sessions
@@ -229,7 +232,7 @@ export default function RecentCompetitions({ onBack, isAdmin, currentUserId, pla
                       </div>
 
                       <div className="flex flex-wrap gap-2">
-                        {(session.categories || []).map((cat, ci) => (
+                        {getSessionRoundCategoryNames(session).map((cat, ci) => (
                           <span key={ci} className="px-3 py-1 bg-white border border-slate-100 text-[10px] font-black text-slate-500 rounded-xl shadow-sm">
                             {cat}
                           </span>

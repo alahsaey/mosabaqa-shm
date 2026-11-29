@@ -4,7 +4,14 @@
  */
 
 import React, { Suspense, lazy, useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import { dataService, DBAppSettings, DBGameSession, DBGroup } from './lib/dataService';
+import {
+  dataService,
+  DBAppSettings,
+  DBGameSession,
+  DBGroup,
+  hasNonZeroTeamScore,
+  isCompletedCompetitionSession,
+} from './lib/dataService';
 import {
   ActiveQuestionTimerState,
   ApprovedSource,
@@ -61,6 +68,7 @@ import PublicSettingsModal from './components/game/PublicSettingsModal';
 import AdminAuthModal from './components/AdminAuthModal';
 import { Heart, Loader2, Send, Trophy, Users } from 'lucide-react';
 import { BRAND_ASSETS } from './lib/assets';
+import { hydrateCategoryQuestionsInMemory } from './services/brandLogoService';
 
 const AdminDashboard = lazy(() => import('./components/AdminDashboard'));
 const StatisticsDashboard = lazy(() => import('./components/StatisticsDashboard'));
@@ -330,7 +338,7 @@ export default function App() {
     });
 
     const unsubSessions = dataService.subscribeGameSessions(false, authUser?.id, (list) => {
-      setCompletedSessionsCount(list.filter((s) => s.isCompleted).length);
+      setCompletedSessionsCount(list.filter((s) => isCompletedCompetitionSession(s)).length);
     });
 
     const unsubCategories = dataService.subscribeCategories((dbCats) => {
@@ -356,10 +364,10 @@ export default function App() {
 
       dbCats.forEach((dc) => {
         const uq = dataService.subscribeQuestions(dc.id, (qs) => {
-          catStateMap[dc.id] = {
+          catStateMap[dc.id] = hydrateCategoryQuestionsInMemory({
             ...dc,
             questions: qs.map((q) => ({ ...q, isAnswered: false })),
-          } as Category;
+          } as Category);
           setCategories(Object.values(catStateMap));
         });
         questionUnsubs.push(uq);
@@ -403,9 +411,13 @@ export default function App() {
     }));
   }, [categories]);
 
-  // Persist active session in localStorage across refreshes
+  // Persist active session in localStorage ONLY once at least one team has scored (> 0)
   useEffect(() => {
     try {
+      if (!hasNonZeroTeamScore(session.teams)) {
+        localStorage.removeItem(ACTIVE_SESSION_STORAGE_KEY);
+        return;
+      }
       const toStore = {
         ...session,
         categories: [], // avoid bloating localStorage with large question payloads
@@ -543,10 +555,13 @@ export default function App() {
     });
   };
 
-  // Persist GameSession snapshot to Firestore
+  // Persist GameSession snapshot to Firestore (strictly blocked when both teams are at 0)
   const syncSessionToCloud = useCallback(
     async (nextSession: GameSession, isCompleted = false, overrideDuration?: number) => {
-      if (dbConnected === 'error') return;
+      if (dbConnected === 'error') return sessionId;
+      if (!hasNonZeroTeamScore(nextSession.teams)) {
+        return sessionId;
+      }
       try {
         const maxScore = Math.max(...nextSession.teams.map((t) => t.score), 0);
         const topTeams = nextSession.teams.filter((t) => t.score === maxScore);
@@ -564,7 +579,7 @@ export default function App() {
 
         const pickedCatNames = Array.from(
           new Set(pickedCatIds.map((cid) => categories.find((c) => c.id === cid)?.name || cid))
-        );
+        ).slice(0, 6);
 
         const res = await dataService.saveGameSession(
           {
@@ -660,7 +675,6 @@ export default function App() {
       lastActiveStatus: 'selection',
     };
     setSession(next);
-    await syncSessionToCloud(next, false);
   };
 
   const handleLockTeamCategories = async (teamIndex: number, requiredCountOverride?: number) => {
@@ -809,7 +823,7 @@ export default function App() {
       armedDoublePointsTeamId: null,
     };
     setSession(next);
-    await syncSessionToCloud(next, false);
+    // Do NOT create a Firestore record on start (0 - 0); saved automatically on first scored answer.
   };
 
   const handleToggleArmDoublePoints = useCallback(() => {
@@ -1002,6 +1016,72 @@ export default function App() {
       message: `تم تبديل السؤال لـ ${answeringTeam.name} بسؤال جديد غير مكرر وإعادة ضبط المؤقت!`,
     };
   }, [session, playSound, syncSessionToCloud]);
+
+  // Automatic silent replacement if an external logo/image fails all fallbacks (does NOT consume Swap lifeline)
+  const handleAutoReplaceBrokenVisualQuestion = useCallback(async () => {
+    const activeQ = session.activeQuestionState;
+    if (!session.selectedCategoryId || !session.selectedQuestionId) return;
+    const activeCat = session.categories.find((c) => c.id === session.selectedCategoryId);
+    if (!activeCat) return;
+
+    const currentSlotKey = `${session.selectedCategoryId}:${session.selectedQuestionId}`;
+    const currentSlot = (session.boardSlots || []).find((s) => s.slotKey === currentSlotKey);
+    const excludeIds = Array.from(
+      new Set([
+        ...(session.boardSlots || []).map((s) => s.questionId),
+        session.selectedQuestionId,
+      ])
+    );
+
+    const latestConsumed = questionHistoryService.getConsumedMapSync();
+    const replacement = drawReplacementQuestion({
+      category: activeCat,
+      tierPoints: currentSlot?.tierPoints || 40,
+      excludeQuestionIds: excludeIds,
+      consumedMap: latestConsumed,
+    });
+
+    if (!replacement) return;
+
+    questionHistoryService.markQuestionsConsumed([replacement.question.id]).catch(() => {});
+    const now = timeSyncService.getSyncedNowMs();
+    const newSlotKey = `${activeCat.id}:${replacement.question.id}`;
+    const activePhaseBaseSec = activeQ?.phase === 'second' ? 30 : 60;
+
+    const updatedBoardSlots = (session.boardSlots || []).map((s) =>
+      s.slotKey === currentSlotKey
+        ? {
+            ...s,
+            questionId: replacement.question.id,
+            slotKey: newSlotKey,
+          }
+        : s
+    );
+
+    const nextTimerState: ActiveQuestionTimerState | null = activeQ
+      ? {
+          ...activeQ,
+          questionId: replacement.question.id,
+          phase1DurationSec: activeQ.phase === 'first' ? activePhaseBaseSec : activeQ.phase1DurationSec,
+          phase2DurationSec: activeQ.phase === 'second' ? activePhaseBaseSec : activeQ.phase2DurationSec,
+          phaseStartedAtServerMs: now,
+          phaseEndsAtServerMs: now + activePhaseBaseSec * 1000,
+          isPaused: false,
+          pausedRemainingMs: null,
+          swappedFromQuestionId: session.selectedQuestionId,
+        }
+      : null;
+
+    const nextSession: GameSession = {
+      ...session,
+      boardSlots: updatedBoardSlots,
+      selectedQuestionId: replacement.question.id,
+      activeQuestionState: nextTimerState,
+    };
+
+    setSession(nextSession);
+    await syncSessionToCloud(nextSession, false);
+  }, [session, syncSessionToCloud]);
 
   const handleExtraTimeLifeline = useCallback(async () => {
     const activeQ = session.activeQuestionState;
@@ -1805,6 +1885,7 @@ export default function App() {
             onUpdateActiveQuestionState={handleUpdateActiveQuestionState}
             onToggleArmDoublePoints={handleToggleArmDoublePoints}
             onSwapQuestion={handleSwapQuestionLifeline}
+            onAutoReplaceBrokenVisualQuestion={handleAutoReplaceBrokenVisualQuestion}
             onAddExtraTime={handleExtraTimeLifeline}
             onRecordWrongAttempt={handleRecordWrongAttempt}
             onExpireQuestion={handleExpireQuestion}

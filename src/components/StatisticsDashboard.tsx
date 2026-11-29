@@ -13,7 +13,13 @@ import {
   Users,
   Percent
 } from 'lucide-react';
-import { dataService, DBGameSession } from '../lib/dataService';
+import {
+  dataService,
+  DBGameSession,
+  getSessionRoundCategoryNames,
+  isCompletedCompetitionSession,
+  isMeaningfulCompetitionSession,
+} from '../lib/dataService';
 import { BRAND_ASSETS } from '../lib/assets';
 import { Skeleton, DashboardOverviewSkeleton } from './ui/Skeleton';
 import { 
@@ -129,8 +135,8 @@ export default function StatisticsDashboard({ onBack, isAdmin, currentUserId, pl
   const filteredSessionsForStats = useMemo(() => {
     if (sessions.length === 0) return [];
     
-    // Filter sessions to only keep those with actual activity (at least one team scored)
-    const activeSessions = sessions.filter(s => s.teams?.some(t => t.score > 0));
+    // Filter sessions to only keep meaningful non-zero activity
+    const activeSessions = sessions.filter((s) => isMeaningfulCompetitionSession(s));
     if (activeSessions.length === 0) return [];
 
     if (!lastDayOnly) return activeSessions;
@@ -548,7 +554,7 @@ export default function StatisticsDashboard({ onBack, isAdmin, currentUserId, pl
                   <div className="bg-white p-6 rounded-[32px] border border-slate-100 shadow-sm">
                       <span className="text-xs font-black text-slate-400 uppercase">مباريات مكتملة</span>
                       <div className="text-4xl font-black text-emerald-600 mt-1">
-                        {filteredSessionsForStats.filter(s => s.isCompleted).length}
+                        {filteredSessionsForStats.filter((s) => isCompletedCompetitionSession(s)).length}
                       </div>
                   </div>
                 </div>
@@ -724,7 +730,7 @@ export default function StatisticsDashboard({ onBack, isAdmin, currentUserId, pl
                          </div>
 
                          <div className="flex flex-wrap gap-1.5">
-                            {(s.categories || []).map((cat, ci) => (
+                            {getSessionRoundCategoryNames(s).map((cat, ci) => (
                               <span key={ci} className="px-2 py-0.5 bg-white text-[9px] font-bold text-slate-500 rounded-md border border-slate-100">
                                 {cat}
                               </span>

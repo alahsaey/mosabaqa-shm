@@ -65,15 +65,12 @@ export const AdminAiGeneratorTab: React.FC<AdminAiGeneratorTabProps> = ({
       if (linked.length > 0) return linked;
     }
     const catMapped = approvedWhitelist.filter((s) => s.linkedCategoryIds?.includes(activeCategory?.id || ''));
-    return catMapped.length > 0 ? catMapped : approvedWhitelist;
+    // Do NOT silently dump unrelated general sources into a specialized category!
+    return catMapped;
   }, [approvedWhitelist, selectedSourceIds, activeCategory]);
 
-  const handleGenerate = async () => {
+  const handleGenerate = async (balancedDomainLocked = false) => {
     if (!activeCategory) return;
-    if (approvedWhitelist.length === 0) {
-      setErrorMsg('لا توجد مصادر شيعية معتمدة في القائمة البيضاء حالياً. أضف مصدراً وفعّله أولاً.');
-      return;
-    }
 
     setIsGenerating(true);
     setErrorMsg(null);
@@ -82,22 +79,35 @@ export const AdminAiGeneratorTab: React.FC<AdminAiGeneratorTabProps> = ({
     setPreviewList([]);
 
     try {
-      const res = await aiService.generateGroundedQuestions({
-        categoryName: activeCategory.name,
-        categoryDescription: activeCategory.description,
-        approvedSources: effectiveSources,
-        difficulty,
-        questionTypes: questionTypes.length > 0 ? questionTypes : ['multiple_choice'],
-        count,
-        existingQuestions: (activeCategory.questions || []).map((q) => q.text),
-        scoringSettings,
-        autoApproveVerifiedAI: competitionConfig.autoApproveVerifiedAI,
-      });
+      const res = balancedDomainLocked
+        ? await aiService.generateQuestionsForCategory({
+            category: activeCategory,
+            approvedSources: effectiveSources,
+            scoringSettings,
+            tierDistribution: { easy: 4, medium: 4, hard: 4 },
+            existingQuestions: (activeCategory.questions || []).map((q) => q.text),
+            autoApproveVerifiedAI: competitionConfig.autoApproveVerifiedAI,
+          })
+        : await aiService.generateGroundedQuestions({
+            categoryId: activeCategory.id,
+            categoryName: activeCategory.name,
+            categoryDescription: activeCategory.description,
+            categoryGroup: activeCategory.group,
+            approvedSources: effectiveSources,
+            difficulty,
+            questionTypes: questionTypes.length > 0 ? questionTypes : ['multiple_choice'],
+            count,
+            existingQuestions: (activeCategory.questions || []).map((q) => q.text),
+            scoringSettings,
+            autoApproveVerifiedAI: competitionConfig.autoApproveVerifiedAI,
+            strictDomainLock: true,
+            allowTopicGroundedGeneration: effectiveSources.length === 0,
+          });
 
       if (res.insufficientSource || res.questions.length === 0) {
         setInsufficientNotice(
           res.message ||
-            'المصادر المعتمدة المحددة لا تحتوي على مادة نصية كافية حالياً لتوليد أسئلة دقيقة دون تخمين.'
+            'المصادر المعتمدة المحددة لا تحتوي على مادة نصية كافية حالياً لتوليد أسئلة دقيقة مطابقة لموضوع القسم.'
         );
       } else {
         setPreviewList(res.questions);
@@ -124,6 +134,7 @@ export const AdminAiGeneratorTab: React.FC<AdminAiGeneratorTabProps> = ({
           questionType: q.questionType,
           difficulty: q.difficulty,
           options: q.options,
+          imageUrl: '', // Strictly never attach random images to generated text questions
           source: q.sourceName,
           sourceName: q.sourceName,
           sourceUrl: q.sourceUrl,
@@ -138,7 +149,7 @@ export const AdminAiGeneratorTab: React.FC<AdminAiGeneratorTabProps> = ({
       }
 
       await dataService.logActivity({
-        action: 'توليد وحفظ أسئلة موثقة بالذكاء الاصطناعي',
+        action: 'توليد وحفظ أسئلة مقفولة على القسم بالذكاء الاصطناعي',
         targetType: 'question',
         targetName: `${activeCategory.name} (${previewList.length} سؤال)`,
         actorEmail,
@@ -304,15 +315,27 @@ export const AdminAiGeneratorTab: React.FC<AdminAiGeneratorTabProps> = ({
             <span>اعتماد الأسئلة الموثقة مباشرة عند الحفظ (تُستثنى الأسئلة المحتاجة لمراجعة يدوية)</span>
           </label>
 
-          <button
-            type="button"
-            disabled={isGenerating || approvedWhitelist.length === 0}
-            onClick={handleGenerate}
-            className="px-6 py-3 bg-[#0B192C] hover:bg-[#13253E] disabled:opacity-50 text-white text-xs font-bold rounded-xl flex items-center gap-2 cursor-pointer"
-          >
-            {isGenerating ? <Loader2 className="w-4 h-4 animate-spin text-[#C9A24D]" /> : <Sparkles className="w-4 h-4 text-[#C9A24D]" />}
-            <span>{isGenerating ? 'جاري الاستخراج والتوليد الموثق...' : 'توليد الأسئلة من المصادر المعتمدة'}</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={isGenerating || !activeCategory}
+              onClick={() => handleGenerate(true)}
+              className="px-5 py-3 bg-[#C9A24D] hover:bg-[#D9B768] disabled:opacity-50 text-[#0B192C] text-xs font-extrabold rounded-xl flex items-center gap-2 cursor-pointer shadow-sm"
+            >
+              {isGenerating ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
+              <span>توليد متدرج مقفول على القسم (20 / 40 / 60) 🎯</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={isGenerating || !activeCategory}
+              onClick={() => handleGenerate(false)}
+              className="px-6 py-3 bg-[#0B192C] hover:bg-[#13253E] disabled:opacity-50 text-white text-xs font-bold rounded-xl flex items-center gap-2 cursor-pointer"
+            >
+              {isGenerating ? <Loader2 className="w-4 h-4 animate-spin text-[#C9A24D]" /> : <Sparkles className="w-4 h-4 text-[#C9A24D]" />}
+              <span>{isGenerating ? 'جاري التوليد المقفول على القسم...' : 'توليد الأسئلة حسب الإعدادات'}</span>
+            </button>
+          </div>
         </div>
       </div>
 

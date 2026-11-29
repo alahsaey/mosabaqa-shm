@@ -59,6 +59,10 @@ export type Question = {
   needsManualVerification?: boolean;
   verificationNote?: string;
   imageUrl?: string;
+  logoSvg?: string;
+  brandSlug?: string;
+  /** Internal runtime flag indicating logo/text was hydrated in memory and not yet saved to Firestore */
+  _needsVisualPersist?: boolean;
   videoUrl?: string;
   videoSourceId?: string;
   videoSourceName?: string;
@@ -213,7 +217,8 @@ export type AuthSessionUser = {
   role: UserRole;
   permissions: Record<AdminPermissionKey, boolean>;
   biometricEnabled: boolean;
-  authMethod: 'password' | 'webauthn';
+  authMethod: 'password' | 'webauthn' | 'google';
+  firebaseEmail?: string;
   isProtected?: boolean;
 };
 
@@ -254,6 +259,7 @@ export type SecurityLogEntry = {
     | 'password_login_success'
     | 'password_login_failed'
     | 'password_login_blocked'
+    | 'google_login_success'
     | 'biometric_enrolled'
     | 'biometric_login_success'
     | 'biometric_login_failed'
@@ -269,7 +275,7 @@ export type SecurityLogEntry = {
   username?: string;
   actorName?: string;
   deviceName?: string;
-  authMethod?: 'password' | 'webauthn' | 'system';
+  authMethod?: 'password' | 'webauthn' | 'google' | 'system';
   result: 'success' | 'failed' | 'blocked';
   details?: string;
   createdAt?: any;

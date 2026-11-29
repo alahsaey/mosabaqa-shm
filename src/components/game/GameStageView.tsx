@@ -53,6 +53,8 @@ import {
   THREE_THIRTEEN_TIERS,
   THREE_THIRTEEN_TOTAL_CARDS,
 } from '../../services/questionHistoryService';
+import { resolveQuestionVisual } from '../../services/brandLogoService';
+import { QuestionVisualCard } from './QuestionVisualCard';
 
 interface GameStageViewProps {
   session: GameSession;
@@ -66,6 +68,7 @@ interface GameStageViewProps {
   onUpdateActiveQuestionState: (nextState: ActiveQuestionTimerState) => void;
   onToggleArmDoublePoints: () => void;
   onSwapQuestion: () => Promise<{ swapped: boolean; message?: string }>;
+  onAutoReplaceBrokenVisualQuestion?: () => void;
   onAddExtraTime: () => Promise<void> | void;
   onRecordWrongAttempt: (params: {
     categoryId: string;
@@ -100,6 +103,7 @@ export const GameStageView: React.FC<GameStageViewProps> = ({
   onUpdateActiveQuestionState,
   onToggleArmDoublePoints,
   onSwapQuestion,
+  onAutoReplaceBrokenVisualQuestion,
   onAddExtraTime,
   onRecordWrongAttempt,
   onExpireQuestion,
@@ -1223,24 +1227,40 @@ export const GameStageView: React.FC<GameStageViewProps> = ({
               </div>
             )}
 
-            <h2 className="font-display font-extrabold fluid-question-text text-white">
-              {selectedQuestion.text}
-            </h2>
+            {/* Crisp High-Contrast Logo / Visual Display Card ABOVE Question Text */}
+            {(() => {
+              const visual = resolveQuestionVisual(selectedQuestion, selectedCategory);
+              const showVisualCard =
+                visual.hasVisual &&
+                (visual.isLogoCategory ||
+                  visual.isVisualRequired ||
+                  Boolean(visual.primaryImageUrl || visual.inlineSvg));
 
-            {selectedQuestion.imageUrl && (
-              <div className="max-w-xl rounded-2xl overflow-hidden border border-white/15 bg-[#07111E]">
-                <img
-                  src={selectedQuestion.imageUrl}
-                  alt="وسائط السؤال"
-                  loading="lazy"
-                  decoding="async"
-                  className="w-full max-h-72 object-contain"
-                  onError={(e) => {
-                    e.currentTarget.style.display = 'none';
-                  }}
-                />
-              </div>
-            )}
+              return (
+                <>
+                  {showVisualCard && (
+                    <QuestionVisualCard
+                      question={selectedQuestion}
+                      category={selectedCategory}
+                      isTvBroadcastMode={isTvBroadcastMode}
+                      onVisualUnrecoverable={
+                        visual.isVisualRequired || visual.isLogoCategory
+                          ? onAutoReplaceBrokenVisualQuestion
+                          : undefined
+                      }
+                    />
+                  )}
+
+                  <h2
+                    className={`font-display font-extrabold fluid-question-text text-white ${
+                      visual.isLogoCategory && showVisualCard ? 'text-center' : ''
+                    }`}
+                  >
+                    {visual.displayText}
+                  </h2>
+                </>
+              );
+            })()}
 
             {selectedQuestion.videoUrl &&
               areVideoClipsApproved(selectedQuestion.videoClips, selectedQuestion.clipApproved) &&

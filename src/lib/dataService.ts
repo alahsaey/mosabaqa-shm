@@ -13,10 +13,12 @@ import {
   deleteDoc,
   updateDoc,
   runTransaction,
+  writeBatch,
+  DocumentReference,
   FirestoreError,
   onSnapshot,
 } from 'firebase/firestore';
-import { db } from './firebase';
+import { auth, db } from './firebase';
 import {
   ActiveQuestionTimerState,
   ActivityLogEntry,
@@ -34,6 +36,7 @@ import {
   TeamLifelines,
   VideoClipSegment,
   VideoSourceRecord,
+  Category,
 } from '../types';
 
 export interface FirestoreErrorInfo {
@@ -41,12 +44,23 @@ export interface FirestoreErrorInfo {
   operationType: 'create' | 'update' | 'delete' | 'list' | 'get' | 'write';
   path: string | null;
   authInfo: {
-    userId: string;
-    email: string;
-    emailVerified: boolean;
-    isAnonymous: boolean;
-    providerInfo: { providerId: string; displayName: string; email: string }[];
+    userId?: string | null;
+    email?: string | null;
+    emailVerified?: boolean | null;
+    isAnonymous?: boolean | null;
+    tenantId?: string | null;
+    providerInfo: { providerId?: string | null; displayName?: string | null; email?: string | null }[];
   };
+}
+
+export function isPermissionDeniedError(error: any): boolean {
+  if (!error) return false;
+  if (error?.code === 'permission-denied') return true;
+  const msg = String(error?.message || error || '');
+  return (
+    msg.includes('Missing or insufficient permissions') ||
+    msg.includes('permission-denied')
+  );
 }
 
 const handleFirestoreError = (
@@ -65,21 +79,28 @@ const handleFirestoreError = (
   }
 
   if (error && (error as FirestoreError).code === 'permission-denied') {
+    const currentUser = auth.currentUser;
     const errorInfo: FirestoreErrorInfo = {
       error: (error as Error).message,
       operationType,
       path,
       authInfo: {
-        userId: 'custom-session',
-        email: '',
-        emailVerified: false,
-        isAnonymous: false,
-        providerInfo: [],
+        userId: currentUser?.uid || null,
+        email: currentUser?.email || null,
+        emailVerified: currentUser?.emailVerified ?? false,
+        isAnonymous: currentUser?.isAnonymous ?? false,
+        tenantId: currentUser?.tenantId || null,
+        providerInfo:
+          currentUser?.providerData?.map((provider) => ({
+            providerId: provider.providerId,
+            displayName: provider.displayName,
+            email: provider.email,
+          })) || [],
       },
     };
     const finalErr = new Error(JSON.stringify(errorInfo));
     if (shouldThrow) throw finalErr;
-    console.warn('Firestore Access Denied info:', path);
+    console.warn('Firestore Access Denied info:', path, errorInfo.authInfo);
     return finalErr;
   }
 
@@ -150,6 +171,8 @@ export interface DBQuestion {
   verificationNote?: string;
   points: number;
   imageUrl?: string;
+  logoSvg?: string;
+  brandSlug?: string;
   videoUrl?: string;
   videoSourceId?: string;
   videoSourceName?: string;
@@ -211,6 +234,61 @@ export interface DBGameSession {
   lockedTeamIds?: string[];
   selectionStageIndex?: number;
   activeQuestionState?: ActiveQuestionTimerState | null;
+}
+
+const PLACEHOLDER_TEAM_NAMES = new Set([
+  'فريق مجهول',
+  'مجهول',
+  'unknown',
+  'team 1',
+  'team 2',
+]);
+
+export function hasNonZeroTeamScore(teams?: Array<{ score?: number }> | null): boolean {
+  if (!Array.isArray(teams) || teams.length === 0) return false;
+  return teams.some((t) => Number(t?.score || 0) > 0);
+}
+
+export function isMeaningfulCompetitionSession(session?: Partial<DBGameSession> | null): boolean {
+  if (!session || !Array.isArray(session.teams) || session.teams.length === 0) return false;
+  // Strictly exclude any 0-0 session (including pending 0-0 sessions or anonymous placeholder 0-0 sessions)
+  if (!hasNonZeroTeamScore(session.teams)) return false;
+
+  const allAnonymousZero = session.teams.every((t) => {
+    const clean = (t?.name || '').trim().toLowerCase();
+    return (!clean || PLACEHOLDER_TEAM_NAMES.has(clean)) && Number(t?.score || 0) === 0;
+  });
+  if (allAnonymousZero) return false;
+
+  return true;
+}
+
+export function isCompletedCompetitionSession(session?: Partial<DBGameSession> | null): boolean {
+  return Boolean(session?.isCompleted) && isMeaningfulCompetitionSession(session);
+}
+
+export function getSessionRoundCategoryNames(
+  session: Partial<DBGameSession>,
+  allCategories: Category[] = []
+): string[] {
+  const catMap = new Map(allCategories.map((c) => [c.id, c.name]));
+
+  if (Array.isArray(session.boardCategoryIds) && session.boardCategoryIds.length > 0) {
+    const resolved = Array.from(
+      new Set(session.boardCategoryIds.map((id) => catMap.get(id) || id).filter(Boolean))
+    );
+    if (resolved.length > 0) return resolved.slice(0, 6);
+  }
+
+  const fromTeams = (session.teams || []).flatMap((t) => t.selectedCategories || []);
+  if (fromTeams.length > 0) {
+    const resolved = Array.from(
+      new Set(fromTeams.map((id) => catMap.get(id) || id).filter(Boolean))
+    );
+    if (resolved.length > 0) return resolved.slice(0, 6);
+  }
+
+  return Array.from(new Set((session.categories || []).filter(Boolean))).slice(0, 6);
 }
 
 export interface DBAppSettings {
@@ -347,6 +425,11 @@ export const dataService = {
 
   async saveGameSession(session: Omit<DBGameSession, 'id'>, sessionId?: string) {
     try {
+      // Strict Zero-Score Exclusion Rule: never create or persist 0-0 / unstarted sessions
+      if (!isMeaningfulCompetitionSession(session)) {
+        return null;
+      }
+
       const data = {
         ...session,
         createdAt: session.createdAt || serverTimestamp(),
@@ -547,6 +630,31 @@ export const dataService = {
       await deleteDoc(doc(db, 'sessions', sessionId));
     } catch (e) {
       return handleFirestoreError(e, 'delete', `sessions/${sessionId}`);
+    }
+  },
+
+  async purgeZeroScoreSessions(): Promise<{ deletedCount: number }> {
+    try {
+      const snap = await getDocs(collection(db, 'sessions'));
+      const zeroScoreRefs = snap.docs
+        .filter((d) => !isMeaningfulCompetitionSession({ id: d.id, ...(d.data() as DBGameSession) }))
+        .map((d) => d.ref);
+
+      if (zeroScoreRefs.length === 0) {
+        return { deletedCount: 0 };
+      }
+
+      const BATCH_LIMIT = 450;
+      for (let i = 0; i < zeroScoreRefs.length; i += BATCH_LIMIT) {
+        const chunk = zeroScoreRefs.slice(i, i + BATCH_LIMIT);
+        const batch = writeBatch(db);
+        chunk.forEach((ref) => batch.delete(ref));
+        await batch.commit();
+      }
+
+      return { deletedCount: zeroScoreRefs.length };
+    } catch (e) {
+      return handleFirestoreError(e, 'delete', 'sessions');
     }
   },
 
@@ -753,6 +861,94 @@ export const dataService = {
       await deleteDoc(doc(db, `categories/${catId}/questions`, qId));
     } catch (e) {
       return handleFirestoreError(e, 'delete', `categories/${catId}/questions/${qId}`);
+    }
+  },
+
+  async resetCategoryQuestions(catId: string): Promise<{ deletedCount: number; deletedIds: string[] }> {
+    try {
+      const snap = await getDocs(collection(db, `categories/${catId}/questions`));
+      if (snap.empty) {
+        return { deletedCount: 0, deletedIds: [] };
+      }
+
+      const refs = snap.docs.map((d) => d.ref);
+      const deletedIds = snap.docs.map((d) => d.id);
+      const BATCH_LIMIT = 450;
+
+      for (let i = 0; i < refs.length; i += BATCH_LIMIT) {
+        const chunk = refs.slice(i, i + BATCH_LIMIT);
+        const batch = writeBatch(db);
+        chunk.forEach((ref) => batch.delete(ref));
+        await batch.commit();
+      }
+
+      return { deletedCount: deletedIds.length, deletedIds };
+    } catch (e) {
+      return handleFirestoreError(e, 'delete', `categories/${catId}/questions`);
+    }
+  },
+
+  async purgeAllQuestions(
+    onProgress?: (info: {
+      processedCategories: number;
+      totalCategories: number;
+      deletedSoFar: number;
+    }) => void
+  ): Promise<{ deletedCount: number; deletedIds: string[]; categoryCount: number }> {
+    try {
+      const catsSnap = await getDocs(collection(db, 'categories'));
+      const totalCategories = catsSnap.size;
+      const allRefs: DocumentReference[] = [];
+      const deletedIds: string[] = [];
+
+      let processedCategories = 0;
+      for (const catDoc of catsSnap.docs) {
+        const qSnap = await getDocs(collection(db, `categories/${catDoc.id}/questions`));
+        qSnap.docs.forEach((qd) => {
+          allRefs.push(qd.ref);
+          deletedIds.push(qd.id);
+        });
+        processedCategories++;
+        onProgress?.({
+          processedCategories,
+          totalCategories,
+          deletedSoFar: 0,
+        });
+      }
+
+      // Also clean any legacy top-level questions collection if present
+      try {
+        const legacySnap = await getDocs(collection(db, 'questions'));
+        legacySnap.docs.forEach((qd) => {
+          allRefs.push(qd.ref);
+          deletedIds.push(qd.id);
+        });
+      } catch {
+        // Ignore if legacy collection is empty/unused
+      }
+
+      const BATCH_LIMIT = 450;
+      let deletedSoFar = 0;
+      for (let i = 0; i < allRefs.length; i += BATCH_LIMIT) {
+        const chunk = allRefs.slice(i, i + BATCH_LIMIT);
+        const batch = writeBatch(db);
+        chunk.forEach((ref) => batch.delete(ref));
+        await batch.commit();
+        deletedSoFar += chunk.length;
+        onProgress?.({
+          processedCategories: totalCategories,
+          totalCategories,
+          deletedSoFar,
+        });
+      }
+
+      return {
+        deletedCount: deletedIds.length,
+        deletedIds,
+        categoryCount: totalCategories,
+      };
+    } catch (e) {
+      return handleFirestoreError(e, 'delete', 'categories/*/questions');
     }
   },
 

@@ -36,7 +36,7 @@ function isChunkLoadFailure(input: unknown): boolean {
 
   return (
     name === 'ChunkLoadError' ||
-    /ChunkLoadError|Loading chunk \d+ failed|Failed to fetch dynamically imported module|Importing a module script failed|error loading dynamically imported module/i.test(
+    /ChunkLoadError|Loading chunk \d+ failed|Failed to fetch dynamically imported module|Importing a module script failed|error loading dynamically imported module|Cannot read properties of null \(reading 'useState'\)|Invalid hook call/i.test(
       msg
     )
   );
@@ -265,6 +265,21 @@ createRoot(document.getElementById('root')!).render(
 // Non-blocking Service Worker registration & silent auto-update after initial paint
 function initServiceWorkerNonBlocking(): void {
   if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return;
+
+  if (!import.meta.env.PROD) {
+    // Ensure leftover dev-sw.js workers never serve stale Vite pre-bundled dependency chunks
+    navigator.serviceWorker
+      .getRegistrations()
+      .then((regs) =>
+        Promise.all(
+          regs
+            .filter((r) => r.active?.scriptURL.includes('dev-sw') || r.installing?.scriptURL.includes('dev-sw') || r.waiting?.scriptURL.includes('dev-sw'))
+            .map((r) => r.unregister())
+        )
+      )
+      .catch(() => {});
+    return;
+  }
 
   let lastUpdateCheckMs = Date.now();
 

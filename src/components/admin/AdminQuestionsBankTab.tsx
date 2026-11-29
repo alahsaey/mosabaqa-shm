@@ -10,6 +10,11 @@ import {
   X,
   BookOpen,
   Film,
+  Image as ImageIcon,
+  Wand2,
+  AlertTriangle,
+  Upload,
+  Target,
 } from 'lucide-react';
 import {
   ApprovedSource,
@@ -20,10 +25,22 @@ import {
   ReviewStatus,
   ScoringSettings,
 } from '../../types';
-import { dataService } from '../../lib/dataService';
+import { dataService, isPermissionDeniedError } from '../../lib/dataService';
+import { auth } from '../../lib/firebase';
+import { authService } from '../../services/authService';
 import { aiService } from '../../services/aiService';
+import { questionHistoryService } from '../../services/questionHistoryService';
 import { DIFFICULTY_LABELS, QUESTION_TYPE_LABELS } from '../../constants';
+import { ResetQuestionsModal } from './ResetQuestionsModal';
 import { areVideoClipsApproved, formatTimeMMSS } from '../../services/videoService';
+import {
+  buildHydratedLogoPatch,
+  isLogoOrBrandCategory,
+  isValidImageUrl,
+  isValidSvgMarkup,
+  resolveQuestionVisual,
+} from '../../services/brandLogoService';
+import { QuestionVisualCard } from '../game/QuestionVisualCard';
 
 interface AdminQuestionsBankTabProps {
   categories: Category[];
@@ -54,7 +71,258 @@ export const AdminQuestionsBankTab: React.FC<AdminQuestionsBankTabProps> = ({
   const [bulkParsing, setBulkParsing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [generatingOptions, setGeneratingOptions] = useState(false);
+  const [repairingLogos, setRepairingLogos] = useState(false);
+  const [repairProgress, setRepairProgress] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
+
+  // Strict Domain-Locked category regeneration modal state
+  const [regenCatModal, setRegenCatModal] = useState<Category | null>(null);
+  const [regenMode, setRegenMode] = useState<'replace' | 'append'>('replace');
+  const [regenBusy, setRegenBusy] = useState(false);
+  const [regenProgress, setRegenProgress] = useState('');
+
+  // Reset / Purge confirmation modal state
+  const [resetModalMode, setResetModalMode] = useState<'category' | 'all' | null>(null);
+  const [resetBusy, setResetBusy] = useState(false);
+  const [resetProgress, setResetProgress] = useState<string | null>(null);
+  const [resetError, setResetError] = useState<string | null>(null);
+  const [postResetTargetCatId, setPostResetTargetCatId] = useState<string | null>(null);
+
+  const selectedCategoryObj = useMemo(
+    () => (selectedCatId !== 'all' ? categories.find((c) => c.id === selectedCatId) || null : null),
+    [categories, selectedCatId]
+  );
+
+  const totalQuestionStats = useMemo(() => {
+    let total = 0;
+    let approved = 0;
+    for (const c of categories) {
+      for (const q of c.questions || []) {
+        total++;
+        if (!q.reviewStatus || q.reviewStatus === 'approved') {
+          approved++;
+        }
+      }
+    }
+    return { total, approved };
+  }, [categories]);
+
+  const handleConfirmRegenCategory = async () => {
+    if (!regenCatModal || regenBusy) return;
+    const cat = regenCatModal;
+    setRegenBusy(true);
+    setFeedback(null);
+    setRegenProgress(`جاري توليد 12 سؤالاً مقفولاً على قسم «${cat.name}» (20 / 40 / 60 نقطة)...`);
+
+    try {
+      const existingList = regenMode === 'append' ? (cat.questions || []).map((q) => q.text) : [];
+      const res = await aiService.generateQuestionsForCategory({
+        category: cat,
+        approvedSources: sources,
+        scoringSettings,
+        tierDistribution: { easy: 4, medium: 4, hard: 4 },
+        existingQuestions: existingList,
+        autoApproveVerifiedAI: true,
+      });
+
+      if (!res.questions || res.questions.length === 0) {
+        throw new Error(res.message || `تعذر توليد أسئلة جديدة لقسم «${cat.name}».`);
+      }
+
+      if (regenMode === 'replace' && (cat.questions || []).length > 0) {
+        const oldQs = cat.questions || [];
+        setRegenProgress(`جاري مسح ${oldQs.length} سؤال سابق من قسم «${cat.name}»...`);
+        const { deletedIds } = await dataService.resetCategoryQuestions(cat.id);
+        await questionHistoryService.removeQuestionIdsFromHistory(deletedIds);
+      }
+
+      setRegenProgress(`جاري حفظ ${res.questions.length} سؤالاً جديداً بدقة في القسم...`);
+      for (const q of res.questions) {
+        await dataService.addQuestion(cat.id, {
+          text: q.text,
+          answer: q.answer,
+          points: q.points,
+          questionType: q.questionType || 'multiple_choice',
+          difficulty: q.difficulty || 'medium',
+          options: q.options,
+          imageUrl: '',
+          source: q.sourceName || `مراجع ${cat.name}`,
+          sourceName: q.sourceName || `مراجع ${cat.name}`,
+          sourceUrl: q.sourceUrl || '',
+          sourceId: q.sourceId,
+          volumePageOrHadith: q.volumePageOrHadith || cat.name,
+          originalExcerpt: q.originalExcerpt || '',
+          hint: q.hint || '',
+          needsManualVerification: Boolean(q.needsManualVerification),
+          verificationNote: q.verificationNote || '',
+          reviewStatus: 'approved',
+        });
+      }
+
+      await dataService.logActivity({
+        action: regenMode === 'replace' ? 'إعادة توليد أسئلة قسم بدقة (من بنك الأسئلة)' : 'إضافة دفعة أسئلة دقيقة لقسم',
+        targetType: 'question',
+        targetName: `${cat.name} (${res.questions.length} سؤال)`,
+        actorEmail,
+      });
+
+      setFeedback(
+        `تم ${regenMode === 'replace' ? 'استبدال وتوليد' : 'توليد وإضافة'} ${res.questions.length} سؤالاً متخصصاً لقسم «${cat.name}» (20 / 40 / 60 نقطة) بنجاح.`
+      );
+      setPostResetTargetCatId(null);
+      setRegenCatModal(null);
+    } catch (err: any) {
+      if (isPermissionDeniedError(err)) {
+        setFeedback('يتطلب الحفظ والحذف في قاعدة البيانات تفعيل صلاحية حساب Google المعتمد من الشريط العلوي أولاً.');
+      } else {
+        setFeedback(err?.message || `تعذر إعادة توليد أسئلة قسم «${cat.name}».`);
+      }
+    } finally {
+      setRegenBusy(false);
+      setRegenProgress('');
+    }
+  };
+
+  const handleConfirmResetOrPurge = async () => {
+    if (!resetModalMode || resetBusy) return;
+    setResetBusy(true);
+    setResetError(null);
+    setFeedback(null);
+
+    const runOperation = async () => {
+      if (resetModalMode === 'category' && selectedCategoryObj) {
+        setResetProgress(`جاري تصفير أسئلة قسم «${selectedCategoryObj.name}»...`);
+        const { deletedCount, deletedIds } = await dataService.resetCategoryQuestions(selectedCategoryObj.id);
+        await questionHistoryService.removeQuestionIdsFromHistory(deletedIds);
+        await dataService.logActivity({
+          action: 'تصفير أسئلة قسم محدد (من بنك الأسئلة)',
+          targetType: 'question',
+          targetName: `${selectedCategoryObj.name} (${deletedCount} سؤال)`,
+          actorEmail,
+        });
+        setPostResetTargetCatId(selectedCategoryObj.id);
+        setFeedback(
+          `تم تصفير وحذف ${deletedCount} سؤالاً من قسم «${selectedCategoryObj.name}» بنجاح. يمكنك الآن توليد أسئلة جديدة متوافقة مع القسم.`
+        );
+      } else if (resetModalMode === 'all') {
+        setResetProgress('جاري تصفير وحذف كامل الأسئلة من جميع الأقسام...');
+        const { deletedCount, categoryCount } = await dataService.purgeAllQuestions((info) => {
+          if (info.deletedSoFar > 0) {
+            setResetProgress(`جاري تصفير الأسئلة... تم حذف ${info.deletedSoFar} سؤال حتى الآن`);
+          } else {
+            setResetProgress(`جاري فحص الأقسام (${info.processedCategories} / ${info.totalCategories})...`);
+          }
+        });
+        setResetProgress('جاري تصفير سجل الأسئلة المستهلكة (consumedIds / played_history)...');
+        await questionHistoryService.resetDeviceHistory();
+        await dataService.logActivity({
+          action: 'حذف وتصفير كامل الأسئلة في المسابقة وسجل اللعب',
+          targetType: 'question',
+          targetName: `${deletedCount} سؤال عبر ${categoryCount} قسم`,
+          actorEmail,
+        });
+        setPostResetTargetCatId(categories[0]?.id || null);
+        setFeedback(
+          `تم حذف وتصفير ${deletedCount} سؤالاً من ${categoryCount} أقسام وتصفير سجل الأسئلة المستهلكة وإعادة العدّاد إلى 0 بنجاح.`
+        );
+      }
+    };
+
+    try {
+      await runOperation();
+      setResetModalMode(null);
+    } catch (err: any) {
+      if (isPermissionDeniedError(err) && !auth.currentUser) {
+        const linked = await authService.linkFirebaseCloudSession();
+        if (linked.success) {
+          try {
+            await runOperation();
+            setResetModalMode(null);
+            return;
+          } catch (retryErr: any) {
+            setResetError(retryErr?.message || 'تعذر تنفيذ التصفير.');
+            return;
+          }
+        }
+        setResetError(linked.error || 'يرجى تفعيل صلاحية الحذف عبر Google من الشريط العلوي أولاً.');
+      } else if (isPermissionDeniedError(err)) {
+        setResetError('الحساب السحابي الحالي لا يملك صلاحية حذف الأسئلة. يرجى تسجيل الدخول بحساب المالك المعتمد.');
+      } else {
+        setResetError(err?.message || 'حدث خطأ أثناء تصفير الأسئلة.');
+      }
+    } finally {
+      setResetBusy(false);
+      setResetProgress(null);
+    }
+  };
+
+  const handleDeleteQuestionSafe = async (catId: string, q: Question) => {
+    try {
+      await dataService.deleteQuestion(catId, q.id);
+      await dataService.logActivity({
+        action: 'حذف سؤال',
+        targetType: 'question',
+        targetName: q.text.slice(0, 40),
+        actorEmail,
+      });
+      setFeedback('تم حذف السؤال بنجاح.');
+    } catch (err: any) {
+      if (isPermissionDeniedError(err) && !auth.currentUser) {
+        const linked = await authService.linkFirebaseCloudSession();
+        if (linked.success) {
+          try {
+            await dataService.deleteQuestion(catId, q.id);
+            await dataService.logActivity({
+              action: 'حذف سؤال',
+              targetType: 'question',
+              targetName: q.text.slice(0, 40),
+              actorEmail,
+            });
+            setFeedback('تم تفعيل الصلاحية السحابية وحذف السؤال بنجاح.');
+            return;
+          } catch (retryErr: any) {
+            setFeedback(
+              isPermissionDeniedError(retryErr)
+                ? 'الحساب المرتبط لا يملك صلاحية الحذف في قاعدة البيانات.'
+                : retryErr?.message || 'تعذر حذف السؤال.'
+            );
+            return;
+          }
+        }
+        setFeedback(linked.error || 'يرجى تفعيل صلاحية الحفظ والحذف عبر Google من الشريط العلوي أولاً.');
+      } else if (isPermissionDeniedError(err)) {
+        setFeedback('الحساب السحابي الحالي لا يملك صلاحية حذف الأسئلة. يرجى تسجيل الدخول بحساب المالك المعتمد.');
+      } else {
+        setFeedback(err?.message || 'تعذر حذف السؤال حالياً.');
+      }
+    }
+  };
+
+  // Count questions in logo/brand categories that are missing persisted logos or still contain spoiler hints
+  const logoRepairSummary = useMemo(() => {
+    const logoCats = categories.filter((c) => isLogoOrBrandCategory(c));
+    let totalLogoQuestions = 0;
+    let needsRepairCount = 0;
+    let unresolvedCount = 0;
+
+    for (const cat of logoCats) {
+      for (const q of cat.questions || []) {
+        totalLogoQuestions++;
+        const { changed, resolved } = buildHydratedLogoPatch(q, cat);
+        if (changed) {
+          needsRepairCount++;
+        } else if (!resolved.hasVisual) {
+          unresolvedCount++;
+        }
+      }
+    }
+    return {
+      logoCategoryCount: logoCats.length,
+      totalLogoQuestions,
+      needsRepairCount,
+      unresolvedCount,
+    };
+  }, [categories]);
 
   const flatQuestions = useMemo(() => {
     const term = searchTerm.trim().toLowerCase();
@@ -123,6 +391,9 @@ export const AdminQuestionsBankTab: React.FC<AdminQuestionsBankTabProps> = ({
         difficulty: question.difficulty || 'medium',
         points: Number(question.points) || pointsByDifficulty(question.difficulty || 'medium'),
         options: cleanOpts.length > 0 ? cleanOpts : undefined,
+        imageUrl: question.imageUrl?.trim() || '',
+        logoSvg: question.logoSvg?.trim() || '',
+        brandSlug: question.brandSlug?.trim() || '',
         sourceName: question.sourceName?.trim() || 'المصادر الشيعية المعتمدة',
         source: question.sourceName?.trim() || 'المصادر الشيعية المعتمدة',
         sourceUrl: question.sourceUrl?.trim() || '',
@@ -152,9 +423,144 @@ export const AdminQuestionsBankTab: React.FC<AdminQuestionsBankTabProps> = ({
       }
       setEditingModal(null);
       setFeedback('تم حفظ السؤال وتوثيقه بنجاح.');
+    } catch (err: any) {
+      if (isPermissionDeniedError(err)) {
+        setFeedback('يرجى تفعيل صلاحية الحفظ عبر حساب Google المعتمد من الشريط العلوي ثم إعادة المحاولة.');
+      } else {
+        setFeedback(err?.message || 'تعذر حفظ السؤال.');
+      }
     } finally {
       setSaving(false);
     }
+  };
+
+  // Batch scan & auto-repair all logo/brand questions missing imageUrl/logoSvg or carrying text spoilers
+  const handleAutoRepairBrandLogos = async () => {
+    if (repairingLogos) return;
+    const targetCats =
+      selectedCatId !== 'all'
+        ? categories.filter((c) => c.id === selectedCatId)
+        : categories.filter((c) => isLogoOrBrandCategory(c));
+
+    const scanCats = targetCats.length > 0 ? targetCats : categories;
+    const tasks: Array<{ catId: string; qId: string; patch: Partial<Question> }> = [];
+    let alreadyValid = 0;
+    let unmatched = 0;
+
+    for (const cat of scanCats) {
+      const isLogoCat = isLogoOrBrandCategory(cat);
+      if (!isLogoCat && selectedCatId === 'all') continue;
+      for (const q of cat.questions || []) {
+        const { changed, patch, resolved } = buildHydratedLogoPatch(q, cat);
+        if (changed && Object.keys(patch).length > 0) {
+          tasks.push({ catId: cat.id, qId: q.id, patch });
+        } else if (resolved.hasVisual) {
+          alreadyValid++;
+        } else {
+          unmatched++;
+        }
+      }
+    }
+
+    if (tasks.length === 0) {
+      setFeedback(
+        unmatched > 0
+          ? `جميع الشعارات المعروفة مكتملة (${alreadyValid} سؤال)، وتوجد ${unmatched} أسئلة تحتاج إدخال رابط شعار يدوياً.`
+          : `جميع أسئلة الشعارات (${alreadyValid} سؤال) مرتبطة بشعارات SVG صالحة ومنظّفة بالفعل.`
+      );
+      return;
+    }
+
+    setRepairingLogos(true);
+    setRepairProgress(`0 / ${tasks.length}`);
+    let updatedCount = 0;
+    let failedCount = 0;
+
+    try {
+      for (let i = 0; i < tasks.length; i++) {
+        const task = tasks[i];
+        try {
+          await dataService.updateQuestion(task.catId, task.qId, task.patch);
+          updatedCount++;
+        } catch {
+          failedCount++;
+        }
+        if ((i + 1) % 3 === 0 || i === tasks.length - 1) {
+          setRepairProgress(`${i + 1} / ${tasks.length}`);
+        }
+      }
+
+      await dataService.logActivity({
+        action: 'توليد وإصلاح شعارات البراندات تلقائياً',
+        targetType: 'question',
+        targetName: `${updatedCount} سؤال`,
+        actorEmail,
+      });
+
+      setFeedback(
+        `تم إصلاح وحفظ ${updatedCount} سؤال بشعارات SVG عالية الدقة وإزالة التلميحات النصية${
+          unmatched > 0 ? ` (${unmatched} أسئلة لم يُتعرّف على براندها تلقائياً)` : ''
+        }${failedCount > 0 ? ` • تعذر حفظ ${failedCount}` : ''}.`
+      );
+    } finally {
+      setRepairingLogos(false);
+      setRepairProgress(null);
+    }
+  };
+
+  // Auto-resolve brand logo for the single question currently open in the Add/Edit modal
+  const handleAutoFetchModalBrandLogo = () => {
+    if (!editingModal) return;
+    const cat = categories.find((c) => c.id === editingModal.catId);
+    const pseudoQ = {
+      id: editingModal.question.id || 'draft',
+      text: editingModal.question.text || '',
+      answer: editingModal.question.answer || '',
+      points: editingModal.question.points || 20,
+      isAnswered: false,
+      imageUrl: '',
+      logoSvg: '',
+    } as Question;
+    const resolved = resolveQuestionVisual(pseudoQ, cat || { id: 'logos', name: 'الشعارات والعلامات التجارية' });
+    if (!resolved.hasVisual) {
+      setFeedback('لم يتم العثور على شعار تلقائي لهذا الاسم؛ يمكنك لصق رابط الشعار أو رفعه من جهازك.');
+      return;
+    }
+    setEditingModal({
+      ...editingModal,
+      question: {
+        ...editingModal.question,
+        imageUrl: resolved.primaryImageUrl,
+        logoSvg: resolved.inlineSvg || '',
+        brandSlug: resolved.brandSlug || '',
+        text: resolved.cleanedSpoiler ? resolved.displayText : editingModal.question.text,
+      },
+    });
+  };
+
+  const handleUploadQuestionImage = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !editingModal) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = typeof reader.result === 'string' ? reader.result : '';
+      if (dataUrl) {
+        setEditingModal((prev) =>
+          prev
+            ? {
+                ...prev,
+                question: {
+                  ...prev.question,
+                  imageUrl: dataUrl,
+                  logoSvg: '',
+                },
+              }
+            : prev
+        );
+      }
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
   };
 
   const handleAutoOptions = async () => {
@@ -216,10 +622,91 @@ export const AdminQuestionsBankTab: React.FC<AdminQuestionsBankTabProps> = ({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="font-display font-extrabold text-2xl text-[#0B192C]">بنك الأسئلة العام</h2>
-          <p className="text-xs text-slate-600 mt-0.5">استعراض وتعديل وتوثيق جميع الأسئلة عبر كافة الأقسام</p>
+          <p className="text-xs text-slate-600 mt-0.5">
+            استعراض وتعديل وتوثيق جميع الأسئلة • الأسئلة المعتمدة:{' '}
+            <span className="font-mono font-extrabold text-[#0F766E]">{totalQuestionStats.approved}</span>
+            {' '}من إجمالي{' '}
+            <span className="font-mono font-extrabold text-[#0B192C]">{totalQuestionStats.total}</span>
+          </p>
         </div>
 
         <div className="flex flex-wrap gap-2">
+          {selectedCategoryObj && (
+            <>
+              <button
+                type="button"
+                disabled={regenBusy}
+                onClick={() => {
+                  setRegenMode('replace');
+                  setRegenCatModal(selectedCategoryObj);
+                }}
+                className="px-4 py-2.5 bg-[#0B192C] hover:bg-[#13253E] disabled:opacity-60 text-[#F4D98E] border border-[#C9A24D]/50 text-xs font-extrabold rounded-xl flex items-center gap-2 cursor-pointer shadow-sm"
+                title="مسح الأسئلة الخاطئة وتوليد 12 سؤالاً جديداً متدرجاً (20/40/60) مقفولاً على هذا القسم"
+              >
+                <Target className="w-4 h-4 text-[#C9A24D]" />
+                <span>
+                  {(selectedCategoryObj.questions || []).length === 0
+                    ? 'توليد أسئلة جديدة متوافقة مع القسم ✨'
+                    : 'إعادة توليد أسئلة هذا القسم بدقة 🎯'}
+                </span>
+              </button>
+
+              {(selectedCategoryObj.questions || []).length > 0 && (
+                <button
+                  type="button"
+                  disabled={resetBusy}
+                  onClick={() => {
+                    setResetError(null);
+                    setResetModalMode('category');
+                  }}
+                  className="px-4 py-2.5 bg-rose-50 hover:bg-rose-100 disabled:opacity-50 text-rose-800 border border-rose-200 text-xs font-extrabold rounded-xl flex items-center gap-2 cursor-pointer"
+                  title="حذف جميع أسئلة هذا القسم فقط"
+                >
+                  <Trash2 className="w-4 h-4 text-rose-600" />
+                  <span>تصفير أسئلة القسم 🗑️</span>
+                </button>
+              )}
+            </>
+          )}
+
+          <button
+            type="button"
+            disabled={resetBusy || totalQuestionStats.total === 0}
+            onClick={() => {
+              setResetError(null);
+              setResetModalMode('all');
+            }}
+            className="px-4 py-2.5 bg-rose-600 hover:bg-rose-700 disabled:opacity-45 text-white text-xs font-extrabold rounded-xl flex items-center gap-2 cursor-pointer shadow-sm"
+            title="حذف جميع الأسئلة من كافة الأقسام وتصفير سجل الأسئلة المستهلكة"
+          >
+            <AlertTriangle className="w-4 h-4" />
+            <span>حذف وتصفير كامل الأسئلة ⚠️</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={repairingLogos}
+            onClick={handleAutoRepairBrandLogos}
+            className="px-4 py-2.5 bg-[#C9A24D] hover:bg-[#D9B768] disabled:opacity-60 text-[#0B192C] text-xs font-extrabold rounded-xl flex items-center gap-2 cursor-pointer shadow-sm"
+            title="فحص جميع أسئلة قسم الشعارات وتوليد شعارات SVG عالية الدقة وتنظيف التلميحات النصية"
+          >
+            {repairingLogos ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <Wand2 className="w-4 h-4" />
+            )}
+            <span>
+              {repairingLogos
+                ? `جاري الإصلاح (${repairProgress || '...'})`
+                : 'توليد / إصلاح الشعارات تلقائياً ✨'}
+            </span>
+            {!repairingLogos && logoRepairSummary.needsRepairCount > 0 && (
+              <span className="px-1.5 py-0.5 rounded-md bg-[#0B192C] text-[#F4D98E] font-mono text-[10px]">
+                {logoRepairSummary.needsRepairCount}
+              </span>
+            )}
+          </button>
+
           <button
             type="button"
             onClick={() => {
@@ -244,11 +731,39 @@ export const AdminQuestionsBankTab: React.FC<AdminQuestionsBankTabProps> = ({
       </div>
 
       {feedback && (
-        <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-bold flex items-center justify-between">
+        <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-bold flex flex-wrap items-center justify-between gap-2">
           <span>{feedback}</span>
-          <button type="button" onClick={() => setFeedback(null)} className="cursor-pointer">
-            <X className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-2">
+            {postResetTargetCatId && categories.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  const target =
+                    selectedCategoryObj ||
+                    categories.find((c) => c.id === postResetTargetCatId) ||
+                    categories[0];
+                  if (target) {
+                    setRegenMode('replace');
+                    setRegenCatModal(target);
+                  }
+                }}
+                className="px-3.5 py-1.5 rounded-lg bg-[#0B192C] hover:bg-[#13253E] text-[#F4D98E] border border-[#C9A24D]/50 text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
+              >
+                <Sparkles className="w-3.5 h-3.5 text-[#C9A24D]" />
+                <span>توليد أسئلة جديدة متوافقة مع القسم ✨</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setFeedback(null);
+                setPostResetTargetCatId(null);
+              }}
+              className="cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         </div>
       )}
 
@@ -295,9 +810,16 @@ export const AdminQuestionsBankTab: React.FC<AdminQuestionsBankTabProps> = ({
       <div className="space-y-3">
         {flatQuestions.slice(0, 80).map(({ catId, catName, q }) => {
           const status = q.reviewStatus || 'approved';
+          const catObj = categories.find((c) => c.id === catId);
+          const visualInfo = resolveQuestionVisual(q, catObj);
+          const missingLogoWarning = visualInfo.isLogoCategory && !visualInfo.hasVisual;
+
           return (
             <div key={`${catId}-${q.id}`} className="surface-card rounded-2xl p-5 flex flex-col sm:flex-row justify-between gap-4">
-              <div className="space-y-2 flex-1">
+              {visualInfo.hasVisual && (
+                <QuestionVisualCard question={q} category={catObj} compact />
+              )}
+              <div className="space-y-2 flex-1 min-w-0">
                 <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold">
                   <span className="text-[#9B7729]">{catName}</span>
                   <span className="text-slate-300">•</span>
@@ -316,6 +838,12 @@ export const AdminQuestionsBankTab: React.FC<AdminQuestionsBankTabProps> = ({
                   >
                     {status === 'approved' ? 'معتمد' : status === 'pending' ? 'بانتظار المراجعة' : status === 'rejected' ? 'مرفوض' : 'مؤرشف'}
                   </span>
+                  {missingLogoWarning && (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-100 text-amber-800 text-[10px]">
+                      <AlertTriangle className="w-3 h-3" />
+                      <span>شعار مفقود</span>
+                    </span>
+                  )}
                 </div>
 
                 <h4 className="font-bold text-sm text-[#0B192C]">{q.text}</h4>
@@ -366,15 +894,7 @@ export const AdminQuestionsBankTab: React.FC<AdminQuestionsBankTabProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={async () => {
-                    await dataService.deleteQuestion(catId, q.id);
-                    await dataService.logActivity({
-                      action: 'حذف سؤال',
-                      targetType: 'question',
-                      targetName: q.text.slice(0, 40),
-                      actorEmail,
-                    });
-                  }}
+                  onClick={() => handleDeleteQuestionSafe(catId, q)}
                   className="p-2 text-rose-600 hover:bg-rose-50 rounded-lg cursor-pointer"
                   title="حذف السؤال"
                 >
@@ -386,8 +906,35 @@ export const AdminQuestionsBankTab: React.FC<AdminQuestionsBankTabProps> = ({
         })}
 
         {flatQuestions.length === 0 && (
-          <div className="surface-card rounded-2xl p-10 text-center text-slate-400 text-sm font-bold">
-            لا توجد أسئلة مطابقة للتصفية الحالية.
+          <div className="surface-card rounded-2xl p-10 text-center space-y-4">
+            <p className="text-slate-500 text-sm font-bold">
+              {selectedCategoryObj
+                ? `لا توجد أسئلة مسجلة حالياً في قسم «${selectedCategoryObj.name}».`
+                : 'لا توجد أسئلة مطابقة للتصفية الحالية.'}
+            </p>
+            {(selectedCategoryObj || categories.length > 0) && (
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                <button
+                  type="button"
+                  disabled={regenBusy}
+                  onClick={() => {
+                    const target = selectedCategoryObj || categories[0];
+                    if (target) {
+                      setRegenMode('replace');
+                      setRegenCatModal(target);
+                    }
+                  }}
+                  className="px-5 py-2.5 rounded-xl bg-[#C9A24D] hover:bg-[#D9B768] text-[#0B192C] text-xs font-extrabold inline-flex items-center gap-2 cursor-pointer shadow-sm"
+                >
+                  <Sparkles className="w-4 h-4" />
+                  <span>
+                    {selectedCategoryObj
+                      ? `توليد أسئلة جديدة متوافقة مع قسم «${selectedCategoryObj.name}» ✨`
+                      : 'توليد أسئلة جديدة متوافقة مع القسم ✨'}
+                  </span>
+                </button>
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -460,6 +1007,99 @@ export const AdminQuestionsBankTab: React.FC<AdminQuestionsBankTabProps> = ({
                   }
                   className="w-full px-3.5 py-2.5 rounded-xl bg-[#FAF7F2] border border-[#E6DFD1] text-xs font-bold"
                 />
+              </div>
+
+              {/* Question Logo / Image Preview & Auto-Resolver */}
+              <div className="p-4 rounded-2xl bg-[#FAF7F2] border border-[#E6DFD1] space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="text-xs font-extrabold text-[#0B192C] flex items-center gap-1.5">
+                    <ImageIcon className="w-4 h-4 text-[#9B7729]" />
+                    <span>صورة أو شعار السؤال (SVG / رابط صورة)</span>
+                  </label>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleAutoFetchModalBrandLogo}
+                      className="px-3 py-1.5 rounded-lg bg-[#0B192C] hover:bg-[#13253E] text-[#D9B768] text-[11px] font-bold flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Wand2 className="w-3.5 h-3.5" />
+                      <span>جلب شعار البراند تلقائياً</span>
+                    </button>
+                    <label className="px-3 py-1.5 rounded-lg bg-white hover:bg-[#F3EFE6] border border-[#E6DFD1] text-[#0B192C] text-[11px] font-bold flex items-center gap-1.5 cursor-pointer">
+                      <Upload className="w-3.5 h-3.5 text-[#9B7729]" />
+                      <span>رفع صورة</span>
+                      <input
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                        onChange={handleUploadQuestionImage}
+                        className="hidden"
+                      />
+                    </label>
+                  </div>
+                </div>
+
+                <div className="flex flex-col sm:flex-row items-center gap-3">
+                  {isValidImageUrl(editingModal.question.imageUrl) ||
+                  isValidSvgMarkup(editingModal.question.logoSvg) ? (
+                    <QuestionVisualCard
+                      question={{
+                        id: editingModal.question.id || 'preview',
+                        text: editingModal.question.text || '',
+                        answer: editingModal.question.answer || '',
+                        imageUrl: editingModal.question.imageUrl,
+                        logoSvg: editingModal.question.logoSvg,
+                        brandSlug: editingModal.question.brandSlug,
+                      }}
+                      category={categories.find((c) => c.id === editingModal.catId)}
+                      compact
+                    />
+                  ) : (
+                    <div className="w-24 h-20 rounded-xl bg-white border border-[#E6DFD1] flex items-center justify-center p-2 shrink-0">
+                      <span className="text-[10px] font-bold text-slate-400 text-center">
+                        لا توجد معاينة
+                      </span>
+                    </div>
+                  )}
+
+                  <div className="flex-1 w-full space-y-2">
+                    <input
+                      type="text"
+                      dir="ltr"
+                      value={editingModal.question.imageUrl || ''}
+                      onChange={(e) =>
+                        setEditingModal({
+                          ...editingModal,
+                          question: {
+                            ...editingModal.question,
+                            imageUrl: e.target.value,
+                            logoSvg: e.target.value ? '' : editingModal.question.logoSvg,
+                          },
+                        })
+                      }
+                      placeholder="https://cdn.simpleicons.org/audi/000000"
+                      className="w-full px-3 py-2 rounded-xl bg-white border border-[#E6DFD1] text-xs font-mono text-left"
+                    />
+                    {(editingModal.question.imageUrl || editingModal.question.logoSvg) && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setEditingModal({
+                            ...editingModal,
+                            question: {
+                              ...editingModal.question,
+                              imageUrl: '',
+                              logoSvg: '',
+                              brandSlug: '',
+                            },
+                          })
+                        }
+                        className="text-[11px] font-bold text-rose-600 hover:underline cursor-pointer"
+                      >
+                        إزالة الشعار / الصورة
+                      </button>
+                    )}
+                  </div>
+                </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -695,6 +1335,126 @@ export const AdminQuestionsBankTab: React.FC<AdminQuestionsBankTabProps> = ({
           </div>
         </div>
       )}
+
+      {/* Strict Domain-Locked Category Regeneration Modal */}
+      {regenCatModal && (
+        <div className="fixed inset-0 z-[9996] flex items-center justify-center p-3 sm:p-6 bg-[#07111E]/85">
+          <div className="w-[94vw] max-w-lg max-h-[90dvh] flex flex-col bg-white rounded-3xl border border-[#E6DFD1] shadow-2xl overflow-hidden text-right">
+            <div className="p-4 sm:p-5 bg-[#0B192C] text-white flex items-center justify-between shrink-0">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <Target className="w-5 h-5 text-[#C9A24D] shrink-0" />
+                <h3 className="font-display font-extrabold text-base sm:text-lg truncate">
+                  إعادة توليد أسئلة القسم بدقة 🎯
+                </h3>
+              </div>
+              <button
+                type="button"
+                disabled={regenBusy}
+                onClick={() => setRegenCatModal(null)}
+                className="p-2 min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl bg-white/10 hover:bg-white/20 disabled:opacity-40 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4 flex-1 min-h-0 overflow-y-auto custom-scrollbar">
+              <div className="p-4 rounded-2xl bg-[#FAF7F2] border border-[#E6DFD1] space-y-1">
+                <div className="text-xs font-bold text-[#9B7729]">القسم المقفول موضوعياً</div>
+                <div className="font-display font-extrabold text-base text-[#0B192C]">
+                  {regenCatModal.name}
+                </div>
+                {regenCatModal.description && (
+                  <p className="text-xs text-slate-600 leading-relaxed">{regenCatModal.description}</p>
+                )}
+              </div>
+
+              <div className="space-y-2">
+                <button
+                  type="button"
+                  disabled={regenBusy}
+                  onClick={() => setRegenMode('replace')}
+                  className={`w-full p-3.5 rounded-xl border text-right cursor-pointer ${
+                    regenMode === 'replace'
+                      ? 'bg-[#0B192C] text-white border-[#C9A24D]'
+                      : 'bg-[#FAF7F2] text-[#0B192C] border-[#E6DFD1]'
+                  }`}
+                >
+                  <div className="text-xs font-extrabold">استبدال الأسئلة الحالية بالكامل (موصى به)</div>
+                  <div className={`text-[11px] mt-1 ${regenMode === 'replace' ? 'text-slate-300' : 'text-slate-600'}`}>
+                    حذف الأسئلة السابقة وتوليد 12 سؤالاً جديداً متدرجاً (20 / 40 / 60 نقطة) حصراً في «{regenCatModal.name}».
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={regenBusy}
+                  onClick={() => setRegenMode('append')}
+                  className={`w-full p-3.5 rounded-xl border text-right cursor-pointer ${
+                    regenMode === 'append'
+                      ? 'bg-[#0B192C] text-white border-[#C9A24D]'
+                      : 'bg-[#FAF7F2] text-[#0B192C] border-[#E6DFD1]'
+                  }`}
+                >
+                  <div className="text-xs font-extrabold">إضافة 12 سؤالاً جديداً مع الإبقاء على الحالية</div>
+                  <div className={`text-[11px] mt-1 ${regenMode === 'append' ? 'text-slate-300' : 'text-slate-600'}`}>
+                    توليد وإضافة 12 سؤالاً مقفولاً على الموضوع مع الحفاظ على الأسئلة الحالية.
+                  </div>
+                </button>
+              </div>
+
+              {regenProgress && (
+                <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-[#0B192C] text-xs font-bold flex items-center gap-2.5">
+                  <Loader2 className="w-4 h-4 animate-spin text-[#9B7729] shrink-0" />
+                  <span>{regenProgress}</span>
+                </div>
+              )}
+            </div>
+
+            <div className="p-4 sm:p-5 bg-[#FAF7F2] border-t border-[#E6DFD1] flex justify-end gap-2 shrink-0">
+              <button
+                type="button"
+                disabled={regenBusy}
+                onClick={() => setRegenCatModal(null)}
+                className="px-4 py-2.5 rounded-xl border border-[#E6DFD1] bg-white text-xs font-bold text-slate-700 disabled:opacity-45 cursor-pointer"
+              >
+                إلغاء
+              </button>
+              <button
+                type="button"
+                disabled={regenBusy}
+                onClick={handleConfirmRegenCategory}
+                className="px-5 py-2.5 rounded-xl bg-[#C9A24D] hover:bg-[#D9B768] disabled:opacity-50 text-[#0B192C] text-xs font-extrabold flex items-center gap-2 cursor-pointer"
+              >
+                {regenBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Target className="w-4 h-4" />}
+                <span>{regenBusy ? 'جاري التوليد والحفظ...' : 'بدء التوليد الدقيق الآن'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Reset / Purge Questions Confirmation Modal */}
+      <ResetQuestionsModal
+        isOpen={Boolean(resetModalMode)}
+        mode={resetModalMode || 'all'}
+        categoryName={selectedCategoryObj?.name}
+        questionCount={
+          resetModalMode === 'category'
+            ? (selectedCategoryObj?.questions || []).length
+            : totalQuestionStats.total
+        }
+        categoryCount={categories.length}
+        busy={resetBusy}
+        progressText={resetProgress}
+        errorText={resetError}
+        onCancel={() => {
+          if (!resetBusy) {
+            setResetModalMode(null);
+            setResetError(null);
+          }
+        }}
+        onConfirm={handleConfirmResetOrPurge}
+      />
     </div>
   );
 };

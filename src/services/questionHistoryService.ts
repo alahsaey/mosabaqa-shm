@@ -7,6 +7,7 @@ import {
   Question,
   RecycledCategoryNotice,
 } from '../types';
+import { hasValidQuestionVisual } from './brandLogoService';
 
 const LS_HISTORY_KEY = 'abf_played_question_history_v1';
 const LS_DEVICE_ID_KEY = 'abf_device_fingerprint_v1';
@@ -417,7 +418,12 @@ export function classifyQuestionTier(q: Question): BoardPointTier {
 }
 
 export function getApprovedQuestions(category: Category): Question[] {
-  return (category.questions || []).filter((q) => !q.reviewStatus || q.reviewStatus === 'approved');
+  return (category.questions || []).filter((q) => {
+    const isApproved = !q.reviewStatus || q.reviewStatus === 'approved';
+    if (!isApproved) return false;
+    // Mandatory visual validation gate: never draw a logo/visual question without a valid image or SVG
+    return hasValidQuestionVisual(q, category);
+  });
 }
 
 export function getCategoryFreshStats(
@@ -739,6 +745,61 @@ export const questionHistoryService = {
   },
 
   /**
+   * Removes specific question IDs (e.g. after resetting a single category's questions)
+   * from memory, localStorage, IndexedDB, and Firestore `played_history`.
+   */
+  async removeQuestionIdsFromHistory(questionIds: string[]): Promise<number> {
+    const removeSet = new Set(questionIds.filter((id) => typeof id === 'string' && id.trim().length > 0));
+    if (removeSet.size === 0) return 0;
+
+    const deviceId = await resolveDeviceId();
+    const lsData = readLocalStorageHistory();
+    const idbData = await idbGet<PersistedHistoryPayload>(IDB_HISTORY_RECORD_KEY);
+    const merged = mergeConsumedMaps(
+      memoryConsumedMap,
+      lsData?.consumedTimestamps,
+      idbData?.consumedTimestamps
+    );
+
+    let removedCount = 0;
+    for (const id of removeSet) {
+      if (id in merged) {
+        delete merged[id];
+        removedCount++;
+      }
+    }
+
+    memoryConsumedMap = merged;
+    memoryHydrated = true;
+    await persistLocalDualStore(deviceId, memoryConsumedMap);
+
+    // Clear stale active session cache if it references any deleted question IDs
+    try {
+      const activeRaw = localStorage.getItem('abf_active_session_v2');
+      if (activeRaw) {
+        const parsed = JSON.parse(activeRaw);
+        const hasDeletedSlot =
+          Array.isArray(parsed?.boardSlots) &&
+          parsed.boardSlots.some((s: any) => removeSet.has(s?.questionId));
+        if (hasDeletedSlot || removeSet.has(parsed?.selectedQuestionId)) {
+          localStorage.removeItem('abf_active_session_v2');
+          localStorage.removeItem('abf_active_session_id_v1');
+        }
+      }
+    } catch {}
+
+    notifyListeners();
+
+    const networkId = await resolveNetworkId();
+    await Promise.all([
+      persistFirestorePlayedHistory(deviceId, 'device', memoryConsumedMap),
+      networkId ? persistFirestorePlayedHistory(networkId, 'network', memoryConsumedMap) : Promise.resolve(),
+    ]);
+
+    return removedCount;
+  },
+
+  /**
    * Admin utility: resets consumed question history for this device (and network record if present)
    * across localStorage, IndexedDB, and Firestore `played_history`.
    */
@@ -752,6 +813,8 @@ export const questionHistoryService = {
 
     try {
       localStorage.removeItem(LS_HISTORY_KEY);
+      localStorage.removeItem('abf_active_session_v2');
+      localStorage.removeItem('abf_active_session_id_v1');
     } catch {}
     await idbDelete(IDB_HISTORY_RECORD_KEY);
 

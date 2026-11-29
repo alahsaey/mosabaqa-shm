@@ -13,7 +13,11 @@ import {
 } from 'lucide-react';
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, CartesianGrid } from 'recharts';
 import { ActivityLogEntry, ApprovedSource, Category } from '../../types';
-import { DBGameSession } from '../../lib/dataService';
+import {
+  DBGameSession,
+  isCompletedCompetitionSession,
+  isMeaningfulCompetitionSession,
+} from '../../lib/dataService';
 
 export type AdminTabKey =
   | 'overview'
@@ -52,7 +56,8 @@ export const AdminOverviewTab: React.FC<AdminOverviewTabProps> = ({
     const pending = allQuestions.filter((q) => q.reviewStatus === 'pending').length;
     const needsManual = allQuestions.filter((q) => q.needsManualVerification).length;
     const activeSources = sources.filter((s) => s.isApproved).length;
-    const completedSessions = sessions.filter((s) => s.isCompleted).length;
+    const meaningfulSessions = sessions.filter((s) => isMeaningfulCompetitionSession(s));
+    const completedSessions = meaningfulSessions.filter((s) => isCompletedCompetitionSession(s)).length;
 
     const chartData = categories.slice(0, 8).map((c) => ({
       name: c.name.length > 14 ? `${c.name.slice(0, 14)}…` : c.name,
@@ -67,7 +72,7 @@ export const AdminOverviewTab: React.FC<AdminOverviewTabProps> = ({
       pending,
       needsManual,
       activeSources,
-      totalSessions: sessions.length,
+      totalSessions: meaningfulSessions.length,
       completedSessions,
       chartData,
     };

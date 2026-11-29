@@ -13,10 +13,24 @@ import {
   Smartphone,
   Trash2,
   RefreshCw,
+  AlertTriangle,
+  Sparkles,
 } from 'lucide-react';
 import { ActivityLogEntry, Category } from '../../types';
-import { dataService, DBAppSettings, DBGameSession } from '../../lib/dataService';
+import {
+  dataService,
+  DBAppSettings,
+  DBGameSession,
+  isCompletedCompetitionSession,
+  isMeaningfulCompetitionSession,
+  isPermissionDeniedError,
+} from '../../lib/dataService';
+import { auth } from '../../lib/firebase';
+import { authService } from '../../services/authService';
+import { questionHistoryService } from '../../services/questionHistoryService';
 import { BRAND_ASSETS } from '../../lib/assets';
+import { ResetQuestionsModal } from './ResetQuestionsModal';
+import type { AdminTabKey } from './AdminOverviewTab';
 import {
   appendLogoCacheBuster,
   isValidCustomLogoUrl,
@@ -40,6 +54,7 @@ interface AdminLogsAndDataTabProps {
   activityLogs: ActivityLogEntry[];
   settings: DBAppSettings;
   actorEmail: string;
+  onNavigateTab?: (tab: AdminTabKey) => void;
 }
 
 export const AdminLogsAndDataTab: React.FC<AdminLogsAndDataTabProps> = ({
@@ -49,6 +64,7 @@ export const AdminLogsAndDataTab: React.FC<AdminLogsAndDataTabProps> = ({
   activityLogs,
   settings,
   actorEmail,
+  onNavigateTab,
 }) => {
   const [compName, setCompName] = useState(settings.competitionName || 'مسابقة ابوالفواطم');
   const [compSlogan, setCompSlogan] = useState(
@@ -70,6 +86,17 @@ export const AdminLogsAndDataTab: React.FC<AdminLogsAndDataTabProps> = ({
   const [saving, setSaving] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [purgeModalOpen, setPurgeModalOpen] = useState(false);
+  const [purgeBusy, setPurgeBusy] = useState(false);
+  const [purgeProgress, setPurgeProgress] = useState<string | null>(null);
+  const [purgeError, setPurgeError] = useState<string | null>(null);
+  const [justPurged, setJustPurged] = useState(false);
+
+  const totalQuestionsCount = categories.reduce((sum, c) => sum + (c.questions || []).length, 0);
+  const approvedQuestionsCount = categories.reduce(
+    (sum, c) => sum + (c.questions || []).filter((q) => !q.reviewStatus || q.reviewStatus === 'approved').length,
+    0
+  );
 
   useEffect(() => {
     setCompName(settings.competitionName || 'مسابقة ابوالفواطم');
@@ -270,6 +297,63 @@ export const AdminLogsAndDataTab: React.FC<AdminLogsAndDataTabProps> = ({
     }
   };
 
+  const handleConfirmPurgeAll = async () => {
+    if (purgeBusy) return;
+    setPurgeBusy(true);
+    setPurgeError(null);
+    setNotice(null);
+
+    const runPurge = async () => {
+      setPurgeProgress('جاري تصفير وحذف كامل الأسئلة من قاعدة البيانات...');
+      const { deletedCount, categoryCount } = await dataService.purgeAllQuestions((info) => {
+        if (info.deletedSoFar > 0) {
+          setPurgeProgress(`جاري تصفير الأسئلة... تم حذف ${info.deletedSoFar} سؤال حتى الآن`);
+        } else {
+          setPurgeProgress(`جاري مسح الأقسام (${info.processedCategories} / ${info.totalCategories})...`);
+        }
+      });
+      setPurgeProgress('جاري تصفير سجل الأسئلة المستهلكة (consumedIds / played_history)...');
+      await questionHistoryService.resetDeviceHistory();
+      await dataService.logActivity({
+        action: 'حذف وتصفير كامل الأسئلة من الإعدادات المتقدمة',
+        targetType: 'question',
+        targetName: `${deletedCount} سؤال عبر ${categoryCount} قسم`,
+        actorEmail,
+      });
+      setJustPurged(true);
+      setNotice(
+        `تم حذف وتصفير ${deletedCount} سؤالاً من ${categoryCount} أقسام وتصفير سجل الأسئلة المستهلكة وإعادة العدّاد إلى 0 بنجاح.`
+      );
+    };
+
+    try {
+      await runPurge();
+      setPurgeModalOpen(false);
+    } catch (err: any) {
+      if (isPermissionDeniedError(err) && !auth.currentUser) {
+        const linked = await authService.linkFirebaseCloudSession();
+        if (linked.success) {
+          try {
+            await runPurge();
+            setPurgeModalOpen(false);
+            return;
+          } catch (retryErr: any) {
+            setPurgeError(retryErr?.message || 'تعذر تنفيذ التصفير.');
+            return;
+          }
+        }
+        setPurgeError(linked.error || 'يرجى تفعيل صلاحية الحذف عبر Google من الشريط العلوي أولاً.');
+      } else if (isPermissionDeniedError(err)) {
+        setPurgeError('الحساب السحابي الحالي لا يملك صلاحية حذف الأسئلة. يرجى تسجيل الدخول بحساب المالك المعتمد.');
+      } else {
+        setPurgeError(err?.message || 'حدث خطأ أثناء تصفير الأسئلة.');
+      }
+    } finally {
+      setPurgeBusy(false);
+      setPurgeProgress(null);
+    }
+  };
+
   if (mode === 'activity_logs') {
     return (
       <div className="space-y-6 text-right">
@@ -307,7 +391,8 @@ export const AdminLogsAndDataTab: React.FC<AdminLogsAndDataTabProps> = ({
   if (mode === 'reports') {
     const allQs = categories.flatMap((c) => c.questions || []);
     const approvedCount = allQs.filter((q) => !q.reviewStatus || q.reviewStatus === 'approved').length;
-    const completedCount = sessions.filter((s) => s.isCompleted).length;
+    const meaningfulSessions = sessions.filter((s) => isMeaningfulCompetitionSession(s));
+    const completedCount = meaningfulSessions.filter((s) => isCompletedCompetitionSession(s)).length;
 
     return (
       <div className="space-y-6 text-right">
@@ -323,7 +408,7 @@ export const AdminLogsAndDataTab: React.FC<AdminLogsAndDataTabProps> = ({
           </div>
           <div className="surface-card rounded-2xl p-5">
             <span className="text-xs font-bold text-slate-500">إجمالي المسابقات المسجلة</span>
-            <div className="text-3xl font-extrabold text-[#0B192C] font-mono mt-2">{sessions.length}</div>
+            <div className="text-3xl font-extrabold text-[#0B192C] font-mono mt-2">{meaningfulSessions.length}</div>
           </div>
           <div className="surface-card rounded-2xl p-5">
             <span className="text-xs font-bold text-slate-500">المسابقات المكتملة</span>
@@ -386,9 +471,21 @@ export const AdminLogsAndDataTab: React.FC<AdminLogsAndDataTabProps> = ({
       </div>
 
       {notice && (
-        <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-bold flex items-center gap-2">
-          <CheckCircle2 className="w-4 h-4 text-emerald-700" />
-          <span>{notice}</span>
+        <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-bold flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
+            <span>{notice}</span>
+          </div>
+          {justPurged && onNavigateTab && (
+            <button
+              type="button"
+              onClick={() => onNavigateTab('categories')}
+              className="px-3.5 py-1.5 rounded-lg bg-[#0B192C] hover:bg-[#13253E] text-[#F4D98E] border border-[#C9A24D]/50 text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
+            >
+              <Sparkles className="w-3.5 h-3.5 text-[#C9A24D]" />
+              <span>توليد أسئلة جديدة متوافقة مع القسم ✨</span>
+            </button>
+          )}
         </div>
       )}
 
@@ -680,6 +777,67 @@ export const AdminLogsAndDataTab: React.FC<AdminLogsAndDataTabProps> = ({
           </label>
         </div>
       </div>
+
+      {/* Advanced Maintenance / Purge All Questions Danger Zone */}
+      <div className="rounded-2xl border-2 border-rose-200 bg-rose-50/70 p-6 space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="space-y-1">
+            <h3 className="font-display font-extrabold text-base text-rose-950 flex items-center gap-2">
+              <AlertTriangle className="w-5 h-5 text-rose-600 shrink-0" />
+              <span>الإعدادات المتقدمة — تصفير وتنظيف بنك الأسئلة</span>
+            </h3>
+            <p className="text-xs text-rose-900 leading-relaxed max-w-2xl">
+              احذف كافة الأسئلة الحالية من جميع الأقسام في قاعدة البيانات والتخزين المحلي وصفّر سجل الأسئلة المستهلكة (<span className="font-mono">consumedIds / played_history</span>) مع إبقاء الأقسام وإعدادات المسابقة لتبدأ من الصفر بنظافة تامة.
+            </p>
+            <div className="text-[11px] font-bold text-rose-800 pt-1">
+              الأسئلة المعتمدة حالياً: <span className="font-mono font-extrabold">{approvedQuestionsCount}</span> • الإجمالي: <span className="font-mono font-extrabold">{totalQuestionsCount}</span> سؤال عبر <span className="font-mono font-extrabold">{categories.length}</span> أقسام
+            </div>
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              disabled={purgeBusy || totalQuestionsCount === 0}
+              onClick={() => {
+                setPurgeError(null);
+                setPurgeModalOpen(true);
+              }}
+              className="px-5 py-3 bg-rose-600 hover:bg-rose-700 disabled:opacity-45 text-white text-xs font-extrabold rounded-xl flex items-center gap-2 cursor-pointer shadow-sm"
+            >
+              <AlertTriangle className="w-4 h-4" />
+              <span>حذف وتصفير كامل الأسئلة ⚠️</span>
+            </button>
+
+            {totalQuestionsCount === 0 && onNavigateTab && (
+              <button
+                type="button"
+                onClick={() => onNavigateTab('categories')}
+                className="px-5 py-3 bg-[#C9A24D] hover:bg-[#D9B768] text-[#0B192C] text-xs font-extrabold rounded-xl flex items-center gap-2 cursor-pointer shadow-sm"
+              >
+                <Sparkles className="w-4 h-4" />
+                <span>توليد أسئلة جديدة متوافقة مع القسم ✨</span>
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+
+      <ResetQuestionsModal
+        isOpen={purgeModalOpen}
+        mode="all"
+        questionCount={totalQuestionsCount}
+        categoryCount={categories.length}
+        busy={purgeBusy}
+        progressText={purgeProgress}
+        errorText={purgeError}
+        onCancel={() => {
+          if (!purgeBusy) {
+            setPurgeModalOpen(false);
+            setPurgeError(null);
+          }
+        }}
+        onConfirm={handleConfirmPurgeAll}
+      />
     </div>
   );
 };
