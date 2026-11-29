@@ -18,7 +18,8 @@ import {
   FirestoreError,
   onSnapshot,
 } from 'firebase/firestore';
-import { auth, db } from './firebase';
+import { db } from './firebase';
+import { getLocalAdminSession, requireLocalAdminSession } from './adminSessionGuard';
 import {
   ActiveQuestionTimerState,
   ActivityLogEntry,
@@ -63,6 +64,53 @@ export function isPermissionDeniedError(error: any): boolean {
   );
 }
 
+export function isNetworkOrOfflineError(error: any): boolean {
+  if (!error) return false;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return true;
+  const code = String(error?.code || '').toLowerCase();
+  const msg = String(error?.message || error || '').toLowerCase();
+  return (
+    code === 'unavailable' ||
+    code === 'deadline-exceeded' ||
+    code === 'network-request-failed' ||
+    msg.includes('offline') ||
+    msg.includes('unavailable') ||
+    msg.includes('failed to fetch') ||
+    msg.includes('network') ||
+    msg.includes('could not reach cloud firestore') ||
+    msg.includes('transport errored')
+  );
+}
+
+export function formatFriendlyArabicError(
+  error: any,
+  fallback = 'حدث خطأ غير متوقع أثناء تنفيذ العملية. يرجى المحاولة مجدداً.'
+): string {
+  if (!error) return fallback;
+  if (isNetworkOrOfflineError(error)) {
+    return 'تعذر الاتصال بخادم قاعدة البيانات حالياً. يرجى التحقق من اتصال الإنترنت والمحاولة مرة أخرى.';
+  }
+  const msg = String(error?.message || error || '').trim();
+  if (!msg) return fallback;
+  if (msg.includes('Quota') || error?.code === 'resource-exhausted') {
+    return 'تم تجاوز حصة العمليات المجانية لقاعدة البيانات مؤقتاً. يرجى المحاولة لاحقاً.';
+  }
+  if (isPermissionDeniedError(error)) {
+    return 'تعذر إتمام العملية بسبب قيود صلاحيات قاعدة البيانات. يرجى تحديث الصفحة أو التحقق من إعدادات القواعد.';
+  }
+  if (msg.includes('auth/unauthorized-domain') || msg.includes('Firebase:')) {
+    return 'تعذر إتمام العملية بسبب إعدادات المصادقة الخارجية. يرجى إعادة المحاولة من الحساب الإداري المحلي.';
+  }
+  if (msg.startsWith('{') && msg.includes('"operationType"')) {
+    return 'تعذر إتمام العملية في قاعدة البيانات حالياً. يرجى المحاولة مجدداً.';
+  }
+  // If already an Arabic user-facing message, preserve it directly
+  if (/[\u0600-\u06FF]/.test(msg)) {
+    return msg;
+  }
+  return fallback;
+}
+
 const handleFirestoreError = (
   error: any,
   operationType: FirestoreErrorInfo['operationType'],
@@ -78,33 +126,45 @@ const handleFirestoreError = (
     return new Error(quotaMsg);
   }
 
+  if (isNetworkOrOfflineError(error)) {
+    const offlineMsg = 'تعذر الاتصال بقاعدة البيانات السحابية حالياً (وضع عدم الاتصال أو ضعف الشبكة).';
+    if (shouldThrow) throw new Error(offlineMsg);
+    console.warn('Firestore offline notice:', path, error?.message || error);
+    return new Error(offlineMsg);
+  }
+
   if (error && (error as FirestoreError).code === 'permission-denied') {
-    const currentUser = auth.currentUser;
+    const sessionUser = getLocalAdminSession();
     const errorInfo: FirestoreErrorInfo = {
       error: (error as Error).message,
       operationType,
       path,
       authInfo: {
-        userId: currentUser?.uid || null,
-        email: currentUser?.email || null,
-        emailVerified: currentUser?.emailVerified ?? false,
-        isAnonymous: currentUser?.isAnonymous ?? false,
-        tenantId: currentUser?.tenantId || null,
-        providerInfo:
-          currentUser?.providerData?.map((provider) => ({
-            providerId: provider.providerId,
-            displayName: provider.displayName,
-            email: provider.email,
-          })) || [],
+        userId: sessionUser?.id || null,
+        email: sessionUser?.username || null,
+        emailVerified: Boolean(sessionUser),
+        isAnonymous: false,
+        tenantId: null,
+        providerInfo: sessionUser
+          ? [
+              {
+                providerId: 'local-custom-admin',
+                displayName: sessionUser.fullName,
+                email: sessionUser.username,
+              },
+            ]
+          : [],
       },
     };
-    const finalErr = new Error(JSON.stringify(errorInfo));
-    if (shouldThrow) throw finalErr;
-    console.warn('Firestore Access Denied info:', path, errorInfo.authInfo);
-    return finalErr;
+    console.error('Firestore Error: ', JSON.stringify(errorInfo));
+    const friendlyErr = new Error(
+      'تعذر تنفيذ العملية في قاعدة البيانات بسبب قيود الصلاحيات الحالية.'
+    );
+    if (shouldThrow) throw friendlyErr;
+    return friendlyErr;
   }
 
-  if (shouldThrow) throw error;
+  if (shouldThrow) throw new Error(formatFriendlyArabicError(error));
   console.warn('Firestore background notice:', error?.message || error);
   return error;
 };
@@ -626,6 +686,7 @@ export const dataService = {
   },
 
   async deleteSession(sessionId: string) {
+    requireLocalAdminSession('manage_settings');
     try {
       await deleteDoc(doc(db, 'sessions', sessionId));
     } catch (e) {
@@ -634,6 +695,7 @@ export const dataService = {
   },
 
   async purgeZeroScoreSessions(): Promise<{ deletedCount: number }> {
+    requireLocalAdminSession('manage_settings');
     try {
       const snap = await getDocs(collection(db, 'sessions'));
       const zeroScoreRefs = snap.docs
@@ -790,6 +852,7 @@ export const dataService = {
   },
 
   async deleteCategory(catId: string) {
+    requireLocalAdminSession('manage_categories');
     try {
       await deleteDoc(doc(db, 'categories', catId));
     } catch (e) {
@@ -857,6 +920,7 @@ export const dataService = {
   },
 
   async deleteQuestion(catId: string, qId: string) {
+    requireLocalAdminSession('manage_questions');
     try {
       await deleteDoc(doc(db, `categories/${catId}/questions`, qId));
     } catch (e) {
@@ -864,7 +928,16 @@ export const dataService = {
     }
   },
 
-  async resetCategoryQuestions(catId: string): Promise<{ deletedCount: number; deletedIds: string[] }> {
+  async resetCategoryQuestions(
+    catId: string,
+    onProgress?: (info: {
+      deletedSoFar: number;
+      totalToDelete: number;
+      currentBatch: number;
+      totalBatches: number;
+    }) => void
+  ): Promise<{ deletedCount: number; deletedIds: string[] }> {
+    requireLocalAdminSession('manage_questions');
     try {
       const snap = await getDocs(collection(db, `categories/${catId}/questions`));
       if (snap.empty) {
@@ -874,12 +947,29 @@ export const dataService = {
       const refs = snap.docs.map((d) => d.ref);
       const deletedIds = snap.docs.map((d) => d.id);
       const BATCH_LIMIT = 450;
+      const totalToDelete = refs.length;
+      const totalBatches = Math.ceil(totalToDelete / BATCH_LIMIT);
+      let deletedSoFar = 0;
+
+      onProgress?.({
+        deletedSoFar: 0,
+        totalToDelete,
+        currentBatch: 0,
+        totalBatches,
+      });
 
       for (let i = 0; i < refs.length; i += BATCH_LIMIT) {
         const chunk = refs.slice(i, i + BATCH_LIMIT);
         const batch = writeBatch(db);
         chunk.forEach((ref) => batch.delete(ref));
         await batch.commit();
+        deletedSoFar += chunk.length;
+        onProgress?.({
+          deletedSoFar,
+          totalToDelete,
+          currentBatch: Math.floor(i / BATCH_LIMIT) + 1,
+          totalBatches,
+        });
       }
 
       return { deletedCount: deletedIds.length, deletedIds };
@@ -893,8 +983,12 @@ export const dataService = {
       processedCategories: number;
       totalCategories: number;
       deletedSoFar: number;
+      totalToDelete: number;
+      currentBatch: number;
+      totalBatches: number;
     }) => void
   ): Promise<{ deletedCount: number; deletedIds: string[]; categoryCount: number }> {
+    requireLocalAdminSession('manage_questions');
     try {
       const catsSnap = await getDocs(collection(db, 'categories'));
       const totalCategories = catsSnap.size;
@@ -913,6 +1007,9 @@ export const dataService = {
           processedCategories,
           totalCategories,
           deletedSoFar: 0,
+          totalToDelete: 0,
+          currentBatch: 0,
+          totalBatches: 0,
         });
       }
 
@@ -928,7 +1025,21 @@ export const dataService = {
       }
 
       const BATCH_LIMIT = 450;
+      const totalToDelete = allRefs.length;
+      const totalBatches = Math.ceil(totalToDelete / BATCH_LIMIT);
       let deletedSoFar = 0;
+
+      if (totalToDelete > 0) {
+        onProgress?.({
+          processedCategories: totalCategories,
+          totalCategories,
+          deletedSoFar: 0,
+          totalToDelete,
+          currentBatch: 0,
+          totalBatches,
+        });
+      }
+
       for (let i = 0; i < allRefs.length; i += BATCH_LIMIT) {
         const chunk = allRefs.slice(i, i + BATCH_LIMIT);
         const batch = writeBatch(db);
@@ -939,6 +1050,9 @@ export const dataService = {
           processedCategories: totalCategories,
           totalCategories,
           deletedSoFar,
+          totalToDelete,
+          currentBatch: Math.floor(i / BATCH_LIMIT) + 1,
+          totalBatches,
         });
       }
 

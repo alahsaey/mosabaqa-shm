@@ -19,12 +19,7 @@ import {
   X,
   Film,
   Fingerprint,
-  Cloud,
-  CheckCircle2,
-  Loader2,
-  AlertTriangle,
 } from 'lucide-react';
-import { onAuthStateChanged, User as FirebaseUser } from 'firebase/auth';
 import {
   ActivityLogEntry,
   AdminPermissionKey,
@@ -35,9 +30,8 @@ import {
   ScoringSettings,
   VideoSourceRecord,
 } from '../types';
-import { auth } from '../lib/firebase';
 import { dataService, DBAppSettings, DBGameSession, DBGroup } from '../lib/dataService';
-import { authService, ROLE_LABELS } from '../services/authService';
+import { ROLE_LABELS } from '../services/authService';
 import { BRAND_ASSETS } from '../lib/assets';
 import { isValidCustomLogoUrl } from '../services/pwaBrandingService';
 import { AdminOverviewTab, AdminTabKey } from './admin/AdminOverviewTab';
@@ -105,45 +99,20 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [activityLogs, setActivityLogs] = useState<ActivityLogEntry[]>([]);
   const [videoSources, setVideoSources] = useState<VideoSourceRecord[]>([]);
   const [selectedVideoQuestion, setSelectedVideoQuestion] = useState<{ catId: string; questionId: string } | null>(null);
-  const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(() => auth.currentUser);
-  const [linkingCloud, setLinkingCloud] = useState(false);
-  const [cloudLinkError, setCloudLinkError] = useState<string | null>(null);
 
   const isSuperAdmin = currentUser.role === 'super_admin';
   const actorIdentity = `@${currentUser.username}`;
-  const isCloudWriteReady = Boolean(firebaseUser && firebaseUser.emailVerified);
 
   useEffect(() => {
-    const unsubAuth = onAuthStateChanged(auth, (fbUser) => {
-      setFirebaseUser(fbUser);
-      if (fbUser?.emailVerified) {
-        setCloudLinkError(null);
-      }
-    });
     const u1 = dataService.subscribeGameSessions(true, undefined, setSessions);
     const u2 = dataService.subscribeActivityLogs(setActivityLogs);
     const u3 = dataService.subscribeVideoSources(setVideoSources);
     return () => {
-      unsubAuth();
       u1();
       u2();
       u3();
     };
   }, []);
-
-  const handleLinkGoogleCloud = async () => {
-    if (linkingCloud) return;
-    setLinkingCloud(true);
-    setCloudLinkError(null);
-    try {
-      const res = await authService.linkFirebaseCloudSession();
-      if (!res.success) {
-        setCloudLinkError(res.error || 'تعذر ربط جلسة Google السحابية.');
-      }
-    } finally {
-      setLinkingCloud(false);
-    }
-  };
 
   const openVideoStudioForQuestion = (catId: string, questionId: string) => {
     setSelectedVideoQuestion({ catId, questionId });
@@ -300,15 +269,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           </div>
 
           <div className="flex items-center gap-2">
-            {isCloudWriteReady && (
-              <span
-                className="hidden md:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px] font-bold"
-                title={`متصل بصلاحية التعديل السحابي: ${firebaseUser?.email || ''}`}
-              >
-                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                <span>صلاحية الحفظ مفعّلة</span>
-              </span>
-            )}
             {!currentUser.biometricEnabled && activeTab !== 'security' && (
               <button
                 type="button"
@@ -335,41 +295,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
         {/* Active Tab Workspace */}
         <main className="p-4 sm:p-8 flex-1 max-w-7xl w-full mx-auto space-y-5">
-          {!isCloudWriteReady && (
-            <div className="p-4 rounded-2xl bg-[#0B192C] text-white border-2 border-[#C9A24D]/60 shadow-md flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="flex items-start gap-3">
-                <Cloud className="w-5 h-5 text-[#C9A24D] shrink-0 mt-0.5" />
-                <div className="space-y-0.5 text-right">
-                  <div className="text-xs sm:text-sm font-extrabold text-[#F4D98E]">
-                    تفعيل صلاحية الحفظ والتعديل والحذف في قاعدة البيانات
-                  </div>
-                  <p className="text-[11px] sm:text-xs text-slate-300 leading-relaxed">
-                    لضمان أمان قاعدة البيانات، يتطلب حذف أو تعديل الأسئلة والأقسام تأكيد هويتك السحابية عبر حساب Google المعتمد مرة واحدة.
-                  </p>
-                  {cloudLinkError && (
-                    <div className="text-[11px] text-rose-300 font-bold flex items-center gap-1.5 pt-1">
-                      <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                      <span>{cloudLinkError}</span>
-                    </div>
-                  )}
-                </div>
-              </div>
-              <button
-                type="button"
-                disabled={linkingCloud}
-                onClick={handleLinkGoogleCloud}
-                className="px-4 py-2.5 rounded-xl bg-[#C9A24D] hover:bg-[#D9B768] disabled:opacity-60 text-[#0B192C] text-xs font-extrabold flex items-center justify-center gap-2 shrink-0 cursor-pointer"
-              >
-                {linkingCloud ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                ) : (
-                  <ShieldCheck className="w-4 h-4" />
-                )}
-                <span>{linkingCloud ? 'جاري التفعيل...' : 'تفعيل الصلاحية عبر Google'}</span>
-              </button>
-            </div>
-          )}
-
           {activeTab === 'overview' && (
             <AdminOverviewTab
               categories={categories}

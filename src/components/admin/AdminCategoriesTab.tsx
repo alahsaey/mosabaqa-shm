@@ -20,8 +20,8 @@ import {
   Target,
 } from 'lucide-react';
 import { ApprovedSource, Category, QuestionDifficulty, QuestionType, ScoringSettings } from '../../types';
-import { dataService, DBGroup, isPermissionDeniedError } from '../../lib/dataService';
-import { auth } from '../../lib/firebase';
+import { dataService, DBGroup, formatFriendlyArabicError, isNetworkOrOfflineError } from '../../lib/dataService';
+import { dispatchQuestionsPurgedEvent } from '../../lib/adminSessionGuard';
 import { authService } from '../../services/authService';
 import { aiService } from '../../services/aiService';
 import { questionHistoryService } from '../../services/questionHistoryService';
@@ -264,11 +264,7 @@ export const AdminCategoriesTab: React.FC<AdminCategoriesTabProps> = ({
       setRecentlyResetCat(null);
       setRegenTargetCat(null);
     } catch (err: any) {
-      if (isPermissionDeniedError(err)) {
-        setErrorBanner('يرجى تفعيل صلاحية الحفظ والحذف عبر حساب Google المعتمد من الشريط العلوي أولاً.');
-      } else {
-        setErrorBanner(err?.message || `حدث خطأ أثناء إعادة توليد أسئلة قسم «${cat.name}».`);
-      }
+      setErrorBanner(formatFriendlyArabicError(err, `حدث خطأ أثناء إعادة توليد أسئلة قسم «${cat.name}».`));
     } finally {
       setRegenBusy(false);
       setRegenProgress('');
@@ -282,46 +278,61 @@ export const AdminCategoriesTab: React.FC<AdminCategoriesTabProps> = ({
     setResetError(null);
     setMessage(null);
     setErrorBanner(null);
-    setResetProgress(`جاري تصفير أسئلة قسم «${cat.name}»...`);
-
-    const executeReset = async () => {
-      const { deletedCount, deletedIds } = await dataService.resetCategoryQuestions(cat.id);
-      await questionHistoryService.removeQuestionIdsFromHistory(deletedIds);
-      await dataService.logActivity({
-        action: 'تصفير أسئلة قسم محدد',
-        targetType: 'question',
-        targetName: `${cat.name} (${deletedCount} سؤال)`,
-        actorEmail,
-      });
-      return deletedCount;
-    };
+    setResetProgress(`جاري فحص أسئلة قسم «${cat.name}»...`);
 
     try {
-      const deletedCount = await executeReset();
+      const currentAdmin = authService.getCurrentUser();
+      if (!currentAdmin) {
+        setResetError('يجب تسجيل الدخول بحساب الإدارة المعتمد لإتمام تصفير القسم.');
+        return;
+      }
+
+      let deletedCount = 0;
+      let deletedIds: string[] = (cat.questions || []).map((q) => q.id);
+      let cloudNetworkError: any = null;
+
+      try {
+        const res = await dataService.resetCategoryQuestions(cat.id, (info) => {
+          if (info.totalToDelete > 0) {
+            setResetProgress(`جاري الحذف... ${info.deletedSoFar} / ${info.totalToDelete} سؤال`);
+          }
+        });
+        deletedCount = res.deletedCount;
+        deletedIds = res.deletedIds;
+      } catch (cloudErr: any) {
+        if (isNetworkOrOfflineError(cloudErr)) {
+          cloudNetworkError = cloudErr;
+        } else {
+          throw cloudErr;
+        }
+      }
+
+      await questionHistoryService.removeQuestionIdsFromHistory(deletedIds);
+      dispatchQuestionsPurgedEvent(cat.id);
       setRecentlyResetCat({ ...cat, questions: [] });
+
+      if (cloudNetworkError) {
+        setResetError(
+          `${formatFriendlyArabicError(cloudNetworkError)} تم تصفير سجل القسم محلياً وإعادة العدّاد إلى 0.`
+        );
+        return;
+      }
+
+      try {
+        await dataService.logActivity({
+          action: 'تصفير أسئلة قسم محدد',
+          targetType: 'question',
+          targetName: `${cat.name} (${deletedCount} سؤال)`,
+          actorEmail,
+        });
+      } catch {
+        // Non-blocking activity log
+      }
+
       setMessage(`تم تصفير وحذف ${deletedCount} سؤالاً من قسم «${cat.name}» بنجاح. القسم جاهز الآن لتوليد أسئلة جديدة.`);
       setResetTargetCat(null);
     } catch (err: any) {
-      if (isPermissionDeniedError(err) && !auth.currentUser) {
-        const linked = await authService.linkFirebaseCloudSession();
-        if (linked.success) {
-          try {
-            const deletedCount = await executeReset();
-            setRecentlyResetCat({ ...cat, questions: [] });
-            setMessage(`تم تفعيل الصلاحية وتصفير ${deletedCount} سؤالاً من قسم «${cat.name}» بنجاح.`);
-            setResetTargetCat(null);
-            return;
-          } catch (retryErr: any) {
-            setResetError(retryErr?.message || 'تعذر تصفير أسئلة القسم.');
-            return;
-          }
-        }
-        setResetError(linked.error || 'يرجى تفعيل صلاحية الحذف عبر Google من الشريط العلوي أولاً.');
-      } else if (isPermissionDeniedError(err)) {
-        setResetError('الحساب السحابي الحالي لا يملك صلاحية حذف الأسئلة. يرجى استخدام حساب المالك المعتمد.');
-      } else {
-        setResetError(err?.message || 'حدث خطأ أثناء تصفير أسئلة القسم.');
-      }
+      setResetError(formatFriendlyArabicError(err, 'حدث خطأ أثناء تصفير أسئلة القسم.'));
     } finally {
       setResetBusy(false);
       setResetProgress(null);
@@ -510,20 +521,7 @@ export const AdminCategoriesTab: React.FC<AdminCategoriesTabProps> = ({
         actorEmail,
       });
     } catch (err: any) {
-      if (isPermissionDeniedError(err) && !auth.currentUser) {
-        const linked = await authService.linkFirebaseCloudSession();
-        if (linked.success) {
-          await dataService.updateCategory(cat.id, { isActive: nextState });
-          return;
-        }
-        setErrorBanner(linked.error || 'يرجى تفعيل صلاحية التعديل عبر Google من الشريط العلوي أولاً.');
-      } else {
-        setErrorBanner(
-          isPermissionDeniedError(err)
-            ? 'يرجى تفعيل صلاحية التعديل عبر حساب Google المعتمد من الشريط العلوي أولاً.'
-            : err?.message || 'تعذر تحديث حالة القسم.'
-        );
-      }
+      setErrorBanner(formatFriendlyArabicError(err, 'تعذر تحديث حالة القسم.'));
     }
   };
 
@@ -538,32 +536,7 @@ export const AdminCategoriesTab: React.FC<AdminCategoriesTabProps> = ({
       });
       setMessage(`تم حذف قسم «${cat.name}» بنجاح.`);
     } catch (err: any) {
-      if (isPermissionDeniedError(err) && !auth.currentUser) {
-        const linked = await authService.linkFirebaseCloudSession();
-        if (linked.success) {
-          try {
-            await dataService.deleteCategory(cat.id);
-            await dataService.logActivity({
-              action: 'حذف قسم ثقافي',
-              targetType: 'category',
-              targetName: cat.name,
-              actorEmail,
-            });
-            setMessage(`تم تفعيل الصلاحية وحذف قسم «${cat.name}» بنجاح.`);
-            return;
-          } catch (retryErr: any) {
-            setErrorBanner(retryErr?.message || 'تعذر حذف القسم.');
-            return;
-          }
-        }
-        setErrorBanner(linked.error || 'يرجى تفعيل صلاحية الحذف عبر Google من الشريط العلوي أولاً.');
-      } else {
-        setErrorBanner(
-          isPermissionDeniedError(err)
-            ? 'يرجى تفعيل صلاحية الحذف عبر حساب Google المعتمد من الشريط العلوي أولاً.'
-            : err?.message || 'تعذر حذف القسم.'
-        );
-      }
+      setErrorBanner(formatFriendlyArabicError(err, 'تعذر حذف القسم.'));
     }
   };
 

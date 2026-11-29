@@ -40,7 +40,6 @@ export const AdminAuthModal: React.FC<AdminAuthModalProps> = ({
   const [biometricSupported, setBiometricSupported] = useState(false);
   const [eligiblePasskeys, setEligiblePasskeys] = useState<AdminPasskeyRecord[]>([]);
   const [isScanningBiometric, setIsScanningBiometric] = useState(false);
-  const [isGoogleLoggingIn, setIsGoogleLoggingIn] = useState(false);
   const [biometricSuccessName, setBiometricSuccessName] = useState<string | null>(null);
 
   useEffect(() => {
@@ -121,29 +120,6 @@ export const AdminAuthModal: React.FC<AdminAuthModalProps> = ({
       setLoginError('تعذر إكمال التحقق بالبصمة على هذا الجهاز.');
     } finally {
       setIsScanningBiometric(false);
-    }
-  };
-
-  const handleGoogleLogin = async () => {
-    if (isGoogleLoggingIn || isLoggingIn || isScanningBiometric) return;
-    setIsGoogleLoggingIn(true);
-    setLoginError(null);
-    playSound?.('click');
-
-    try {
-      const result = await authService.loginWithGoogle();
-      if (result.success && result.user) {
-        playSound?.('correct');
-        onSuccess(result.user);
-      } else {
-        playSound?.('wrong');
-        setLoginError(result.error || 'تعذر تسجيل الدخول بحساب Google.');
-      }
-    } catch {
-      playSound?.('wrong');
-      setLoginError('تعذر الاتصال بخدمة Google حالياً.');
-    } finally {
-      setIsGoogleLoggingIn(false);
     }
   };
 
@@ -264,7 +240,7 @@ export const AdminAuthModal: React.FC<AdminAuthModalProps> = ({
 
                 <button
                   type="submit"
-                  disabled={isLoggingIn || isScanningBiometric || isGoogleLoggingIn}
+                  disabled={isLoggingIn || isScanningBiometric}
                   className="w-full py-3.5 bg-[#0B192C] hover:bg-[#13253E] disabled:opacity-55 text-white font-display font-extrabold text-sm rounded-xl shadow-md transition-colors flex items-center justify-center gap-2 cursor-pointer"
                 >
                   {isLoggingIn ? (
@@ -280,36 +256,6 @@ export const AdminAuthModal: React.FC<AdminAuthModalProps> = ({
                   )}
                 </button>
               </form>
-
-              {/* Firebase Google Auth Button (grants full Firestore write/delete security credentials) */}
-              <div className="pt-1 space-y-2.5">
-                <div className="relative flex items-center justify-center">
-                  <div className="border-t border-[#E6DFD1] w-full" />
-                  <span className="bg-white px-3 text-[11px] font-bold text-slate-400 shrink-0">
-                    أو الدخول السحابي المعتمد
-                  </span>
-                  <div className="border-t border-[#E6DFD1] w-full" />
-                </div>
-
-                <button
-                  type="button"
-                  onClick={handleGoogleLogin}
-                  disabled={isGoogleLoggingIn || isLoggingIn || isScanningBiometric}
-                  className="w-full py-3 px-4 bg-white hover:bg-[#FAF7F2] border-2 border-[#C9A24D]/60 hover:border-[#C9A24D] text-[#0B192C] font-display font-extrabold text-xs sm:text-sm rounded-xl transition-colors flex items-center justify-center gap-2.5 cursor-pointer disabled:opacity-55 shadow-sm"
-                >
-                  {isGoogleLoggingIn ? (
-                    <>
-                      <Loader2 className="w-4 h-4 animate-spin text-[#9B7729]" />
-                      <span>جاري التحقق عبر Google...</span>
-                    </>
-                  ) : (
-                    <>
-                      <ShieldCheck className="w-4 h-4 text-[#0F766E] shrink-0" />
-                      <span>الدخول بحساب Google المعتمد (صلاحية التعديل والحذف)</span>
-                    </>
-                  )}
-                </button>
-              </div>
 
               {/* Automatic Biometric Login Button (shown only when device supports WebAuthn & user has enrolled passkey) */}
               {canUseBiometric && (

@@ -25,8 +25,8 @@ import {
   ReviewStatus,
   ScoringSettings,
 } from '../../types';
-import { dataService, isPermissionDeniedError } from '../../lib/dataService';
-import { auth } from '../../lib/firebase';
+import { dataService, formatFriendlyArabicError, isNetworkOrOfflineError } from '../../lib/dataService';
+import { dispatchQuestionsPurgedEvent } from '../../lib/adminSessionGuard';
 import { authService } from '../../services/authService';
 import { aiService } from '../../services/aiService';
 import { questionHistoryService } from '../../services/questionHistoryService';
@@ -172,11 +172,7 @@ export const AdminQuestionsBankTab: React.FC<AdminQuestionsBankTabProps> = ({
       setPostResetTargetCatId(null);
       setRegenCatModal(null);
     } catch (err: any) {
-      if (isPermissionDeniedError(err)) {
-        setFeedback('يتطلب الحفظ والحذف في قاعدة البيانات تفعيل صلاحية حساب Google المعتمد من الشريط العلوي أولاً.');
-      } else {
-        setFeedback(err?.message || `تعذر إعادة توليد أسئلة قسم «${cat.name}».`);
-      }
+      setFeedback(formatFriendlyArabicError(err, `تعذر إعادة توليد أسئلة قسم «${cat.name}».`));
     } finally {
       setRegenBusy(false);
       setRegenProgress('');
@@ -189,67 +185,115 @@ export const AdminQuestionsBankTab: React.FC<AdminQuestionsBankTabProps> = ({
     setResetError(null);
     setFeedback(null);
 
-    const runOperation = async () => {
+    try {
+      const currentAdmin = authService.getCurrentUser();
+      if (!currentAdmin) {
+        setResetError('يجب تسجيل الدخول بحساب الإدارة المعتمد لإتمام عملية الحذف والتصفير.');
+        return;
+      }
+
       if (resetModalMode === 'category' && selectedCategoryObj) {
-        setResetProgress(`جاري تصفير أسئلة قسم «${selectedCategoryObj.name}»...`);
-        const { deletedCount, deletedIds } = await dataService.resetCategoryQuestions(selectedCategoryObj.id);
+        setResetProgress(`جاري فحص أسئلة قسم «${selectedCategoryObj.name}»...`);
+        let deletedCount = 0;
+        let deletedIds: string[] = (selectedCategoryObj.questions || []).map((q) => q.id);
+        let cloudNetworkError: any = null;
+
+        try {
+          const result = await dataService.resetCategoryQuestions(selectedCategoryObj.id, (info) => {
+            if (info.totalToDelete > 0) {
+              setResetProgress(`جاري الحذف... ${info.deletedSoFar} / ${info.totalToDelete} سؤال`);
+            }
+          });
+          deletedCount = result.deletedCount;
+          deletedIds = result.deletedIds;
+        } catch (cloudErr: any) {
+          if (isNetworkOrOfflineError(cloudErr)) {
+            cloudNetworkError = cloudErr;
+          } else {
+            throw cloudErr;
+          }
+        }
+
         await questionHistoryService.removeQuestionIdsFromHistory(deletedIds);
-        await dataService.logActivity({
-          action: 'تصفير أسئلة قسم محدد (من بنك الأسئلة)',
-          targetType: 'question',
-          targetName: `${selectedCategoryObj.name} (${deletedCount} سؤال)`,
-          actorEmail,
-        });
+        dispatchQuestionsPurgedEvent(selectedCategoryObj.id);
         setPostResetTargetCatId(selectedCategoryObj.id);
+
+        if (cloudNetworkError) {
+          setResetError(
+            `${formatFriendlyArabicError(cloudNetworkError)} تم تصفير سجل القسم محلياً وإعادة العدّاد إلى 0.`
+          );
+          return;
+        }
+
+        try {
+          await dataService.logActivity({
+            action: 'تصفير أسئلة قسم محدد (من بنك الأسئلة)',
+            targetType: 'question',
+            targetName: `${selectedCategoryObj.name} (${deletedCount} سؤال)`,
+            actorEmail,
+          });
+        } catch {
+          // Non-blocking activity log
+        }
+
         setFeedback(
           `تم تصفير وحذف ${deletedCount} سؤالاً من قسم «${selectedCategoryObj.name}» بنجاح. يمكنك الآن توليد أسئلة جديدة متوافقة مع القسم.`
         );
+        setResetModalMode(null);
       } else if (resetModalMode === 'all') {
-        setResetProgress('جاري تصفير وحذف كامل الأسئلة من جميع الأقسام...');
-        const { deletedCount, categoryCount } = await dataService.purgeAllQuestions((info) => {
-          if (info.deletedSoFar > 0) {
-            setResetProgress(`جاري تصفير الأسئلة... تم حذف ${info.deletedSoFar} سؤال حتى الآن`);
+        setResetProgress('جاري فحص الأقسام وتجهيز دفعات الحذف...');
+        let deletedCount = 0;
+        let categoryCount = categories.length;
+        let cloudNetworkError: any = null;
+
+        try {
+          const result = await dataService.purgeAllQuestions((info) => {
+            if (info.totalToDelete > 0) {
+              setResetProgress(`جاري الحذف... ${info.deletedSoFar} / ${info.totalToDelete} سؤال`);
+            } else {
+              setResetProgress(`جاري فحص الأقسام (${info.processedCategories} / ${info.totalCategories})...`);
+            }
+          });
+          deletedCount = result.deletedCount;
+          categoryCount = result.categoryCount;
+        } catch (cloudErr: any) {
+          if (isNetworkOrOfflineError(cloudErr)) {
+            cloudNetworkError = cloudErr;
           } else {
-            setResetProgress(`جاري فحص الأقسام (${info.processedCategories} / ${info.totalCategories})...`);
+            throw cloudErr;
           }
-        });
-        setResetProgress('جاري تصفير سجل الأسئلة المستهلكة (consumedIds / played_history)...');
+        }
+
+        setResetProgress('جاري تصفير التخزين المحلي وسجل الأسئلة المستهلكة (IndexedDB / localStorage)...');
         await questionHistoryService.resetDeviceHistory();
-        await dataService.logActivity({
-          action: 'حذف وتصفير كامل الأسئلة في المسابقة وسجل اللعب',
-          targetType: 'question',
-          targetName: `${deletedCount} سؤال عبر ${categoryCount} قسم`,
-          actorEmail,
-        });
+        dispatchQuestionsPurgedEvent();
         setPostResetTargetCatId(categories[0]?.id || null);
+
+        if (cloudNetworkError) {
+          setResetError(
+            `${formatFriendlyArabicError(cloudNetworkError)} تم تصفير التخزين المحلي وسجل الأسئلة المستهلكة وإعادة العدّاد إلى 0.`
+          );
+          return;
+        }
+
+        try {
+          await dataService.logActivity({
+            action: 'حذف وتصفير كامل الأسئلة في المسابقة وسجل اللعب',
+            targetType: 'question',
+            targetName: `${deletedCount} سؤال عبر ${categoryCount} قسم`,
+            actorEmail,
+          });
+        } catch {
+          // Non-blocking activity log
+        }
+
         setFeedback(
           `تم حذف وتصفير ${deletedCount} سؤالاً من ${categoryCount} أقسام وتصفير سجل الأسئلة المستهلكة وإعادة العدّاد إلى 0 بنجاح.`
         );
+        setResetModalMode(null);
       }
-    };
-
-    try {
-      await runOperation();
-      setResetModalMode(null);
     } catch (err: any) {
-      if (isPermissionDeniedError(err) && !auth.currentUser) {
-        const linked = await authService.linkFirebaseCloudSession();
-        if (linked.success) {
-          try {
-            await runOperation();
-            setResetModalMode(null);
-            return;
-          } catch (retryErr: any) {
-            setResetError(retryErr?.message || 'تعذر تنفيذ التصفير.');
-            return;
-          }
-        }
-        setResetError(linked.error || 'يرجى تفعيل صلاحية الحذف عبر Google من الشريط العلوي أولاً.');
-      } else if (isPermissionDeniedError(err)) {
-        setResetError('الحساب السحابي الحالي لا يملك صلاحية حذف الأسئلة. يرجى تسجيل الدخول بحساب المالك المعتمد.');
-      } else {
-        setResetError(err?.message || 'حدث خطأ أثناء تصفير الأسئلة.');
-      }
+      setResetError(formatFriendlyArabicError(err, 'حدث خطأ أثناء تصفير الأسئلة.'));
     } finally {
       setResetBusy(false);
       setResetProgress(null);
@@ -267,34 +311,7 @@ export const AdminQuestionsBankTab: React.FC<AdminQuestionsBankTabProps> = ({
       });
       setFeedback('تم حذف السؤال بنجاح.');
     } catch (err: any) {
-      if (isPermissionDeniedError(err) && !auth.currentUser) {
-        const linked = await authService.linkFirebaseCloudSession();
-        if (linked.success) {
-          try {
-            await dataService.deleteQuestion(catId, q.id);
-            await dataService.logActivity({
-              action: 'حذف سؤال',
-              targetType: 'question',
-              targetName: q.text.slice(0, 40),
-              actorEmail,
-            });
-            setFeedback('تم تفعيل الصلاحية السحابية وحذف السؤال بنجاح.');
-            return;
-          } catch (retryErr: any) {
-            setFeedback(
-              isPermissionDeniedError(retryErr)
-                ? 'الحساب المرتبط لا يملك صلاحية الحذف في قاعدة البيانات.'
-                : retryErr?.message || 'تعذر حذف السؤال.'
-            );
-            return;
-          }
-        }
-        setFeedback(linked.error || 'يرجى تفعيل صلاحية الحفظ والحذف عبر Google من الشريط العلوي أولاً.');
-      } else if (isPermissionDeniedError(err)) {
-        setFeedback('الحساب السحابي الحالي لا يملك صلاحية حذف الأسئلة. يرجى تسجيل الدخول بحساب المالك المعتمد.');
-      } else {
-        setFeedback(err?.message || 'تعذر حذف السؤال حالياً.');
-      }
+      setFeedback(formatFriendlyArabicError(err, 'تعذر حذف السؤال حالياً.'));
     }
   };
 
@@ -424,11 +441,7 @@ export const AdminQuestionsBankTab: React.FC<AdminQuestionsBankTabProps> = ({
       setEditingModal(null);
       setFeedback('تم حفظ السؤال وتوثيقه بنجاح.');
     } catch (err: any) {
-      if (isPermissionDeniedError(err)) {
-        setFeedback('يرجى تفعيل صلاحية الحفظ عبر حساب Google المعتمد من الشريط العلوي ثم إعادة المحاولة.');
-      } else {
-        setFeedback(err?.message || 'تعذر حفظ السؤال.');
-      }
+      setFeedback(formatFriendlyArabicError(err, 'تعذر حفظ السؤال.'));
     } finally {
       setSaving(false);
     }

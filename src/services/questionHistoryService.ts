@@ -784,28 +784,31 @@ export const questionHistoryService = {
         if (hasDeletedSlot || removeSet.has(parsed?.selectedQuestionId)) {
           localStorage.removeItem('abf_active_session_v2');
           localStorage.removeItem('abf_active_session_id_v1');
+          localStorage.removeItem('abf_active_session_id_v2');
         }
       }
     } catch {}
 
     notifyListeners();
 
-    const networkId = await resolveNetworkId();
-    await Promise.all([
-      persistFirestorePlayedHistory(deviceId, 'device', memoryConsumedMap),
-      networkId ? persistFirestorePlayedHistory(networkId, 'network', memoryConsumedMap) : Promise.resolve(),
-    ]);
+    try {
+      const networkId = await resolveNetworkId();
+      await Promise.all([
+        persistFirestorePlayedHistory(deviceId, 'device', memoryConsumedMap),
+        networkId ? persistFirestorePlayedHistory(networkId, 'network', memoryConsumedMap) : Promise.resolve(),
+      ]);
+    } catch {
+      // Offline resilient: local storage and IndexedDB are already cleared
+    }
 
     return removedCount;
   },
 
   /**
-   * Admin utility: resets consumed question history for this device (and network record if present)
-   * across localStorage, IndexedDB, and Firestore `played_history`.
+   * Admin utility: resets consumed question history and cached question state
+   * across localStorage, IndexedDB, and Firestore `played_history` even offline.
    */
   async resetDeviceHistory(): Promise<{ clearedCount: number; deviceId: string }> {
-    const deviceId = await resolveDeviceId();
-    const networkId = await resolveNetworkId();
     const prevCount = Object.keys(this.getConsumedMapSync()).length;
 
     memoryConsumedMap = {};
@@ -815,15 +818,38 @@ export const questionHistoryService = {
       localStorage.removeItem(LS_HISTORY_KEY);
       localStorage.removeItem('abf_active_session_v2');
       localStorage.removeItem('abf_active_session_id_v1');
+      localStorage.removeItem('abf_active_session_id_v2');
+
+      // Remove any legacy question/history cache keys without touching admin auth or branding
+      const keysToRemove: string[] = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const key = localStorage.key(i);
+        if (
+          key &&
+          (key.startsWith('abf_played_question') ||
+            key.startsWith('abf_questions') ||
+            key.startsWith('abf_cached_questions'))
+        ) {
+          keysToRemove.push(key);
+        }
+      }
+      keysToRemove.forEach((k) => localStorage.removeItem(k));
     } catch {}
+
     await idbDelete(IDB_HISTORY_RECORD_KEY);
-
-    await Promise.all([
-      deleteDoc(doc(db, 'played_history', deviceId)).catch(() => {}),
-      networkId ? deleteDoc(doc(db, 'played_history', networkId)).catch(() => {}) : Promise.resolve(),
-    ]);
-
     notifyListeners();
+
+    const deviceId = await resolveDeviceId();
+    try {
+      const networkId = await resolveNetworkId();
+      await Promise.all([
+        deleteDoc(doc(db, 'played_history', deviceId)).catch(() => {}),
+        networkId ? deleteDoc(doc(db, 'played_history', networkId)).catch(() => {}) : Promise.resolve(),
+      ]);
+    } catch {
+      // Offline resilient: local reset already completed
+    }
+
     return { clearedCount: prevCount, deviceId };
   },
 

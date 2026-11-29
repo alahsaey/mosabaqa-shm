@@ -129,12 +129,35 @@ export const ResetQuestionsModal: React.FC<ResetQuestionsModalProps> = ({
             </div>
           </div>
 
-          {busy && (
-            <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-[#0B192C] text-xs font-bold flex items-center gap-2.5">
-              <Loader2 className="w-4 h-4 animate-spin text-[#9B7729] shrink-0" />
-              <span>{progressText || 'جاري تصفير الأسئلة...'}</span>
-            </div>
-          )}
+          {busy && (() => {
+            const match = (progressText || '').match(/(\d+)\s*\/\s*(\d+)/);
+            const currentNum = match ? Number(match[1]) : 0;
+            const totalNum = match ? Number(match[2]) : 0;
+            const pct = totalNum > 0 ? Math.min(100, Math.round((currentNum / totalNum) * 100)) : 0;
+            return (
+              <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-[#0B192C] text-xs font-bold space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Loader2 className="w-4 h-4 animate-spin text-[#9B7729] shrink-0" />
+                    <span className="tabular-nums">{progressText || 'جاري تصفير الأسئلة...'}</span>
+                  </div>
+                  {totalNum > 0 && (
+                    <span className="font-mono text-[11px] font-extrabold text-[#9B7729] tabular-nums">
+                      {pct}%
+                    </span>
+                  )}
+                </div>
+                {totalNum > 0 && (
+                  <div className="h-2 rounded-full bg-white border border-amber-200 overflow-hidden">
+                    <div
+                      className="h-full bg-[#C9A24D] transition-all duration-200"
+                      style={{ width: `${pct}%` }}
+                    />
+                  </div>
+                )}
+              </div>
+            );
+          })()}
 
           {errorText && (
             <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-900 text-xs font-bold flex items-center gap-2">

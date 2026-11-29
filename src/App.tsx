@@ -411,6 +411,22 @@ export default function App() {
     }));
   }, [categories]);
 
+  // Immediately clear UI question arrays upon category or global purge (ensures counter resets to 0 even offline)
+  useEffect(() => {
+    const handleQuestionsPurged = (event: Event) => {
+      const customEvent = event as CustomEvent<{ categoryId?: string | null }>;
+      const targetCatId = customEvent?.detail?.categoryId || null;
+      setCategories((prev) =>
+        prev.map((cat) => {
+          if (targetCatId && cat.id !== targetCatId) return cat;
+          return { ...cat, questions: [] };
+        })
+      );
+    };
+    window.addEventListener('abf:questions-purged', handleQuestionsPurged);
+    return () => window.removeEventListener('abf:questions-purged', handleQuestionsPurged);
+  }, []);
+
   // Persist active session in localStorage ONLY once at least one team has scored (> 0)
   useEffect(() => {
     try {

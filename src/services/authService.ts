@@ -1,10 +1,6 @@
 import { AdminPermissionKey, AuthSessionUser, SystemUser, UserRole } from '../types';
 import { dataService } from '../lib/dataService';
-import { auth, signInWithFirebaseGoogle, signOutFirebase } from '../lib/firebase';
-import { doc, getDoc } from 'firebase/firestore';
-import { db } from '../lib/firebase';
-
-const OWNER_FIREBASE_EMAIL = 'alahsaey@gmail.com';
+import { getLocalAdminSession, setLocalAdminSession } from '../lib/adminSessionGuard';
 
 const USERS_STORAGE_KEY = 'abf_system_users_v2';
 const PBKDF2_ITERATIONS = 120000;
@@ -209,8 +205,7 @@ function writeLocalUsers(users: SystemUser[]): SystemUser[] {
 
 function toAuthSessionUser(
   user: SystemUser,
-  authMethod: 'password' | 'webauthn' | 'google',
-  firebaseEmail?: string
+  authMethod: 'password' | 'webauthn' | 'google'
 ): AuthSessionUser {
   return {
     id: user.id,
@@ -220,7 +215,6 @@ function toAuthSessionUser(
     permissions: { ...getDefaultPermissionsForRole(user.role), ...(user.permissions || {}) },
     biometricEnabled: Boolean(user.biometricEnabled && user.credentialIds?.length > 0),
     authMethod,
-    firebaseEmail: firebaseEmail || auth.currentUser?.email || undefined,
     isProtected: Boolean(user.isProtected || user.username === SUPER_ADMIN_USERNAME),
   };
 }
@@ -241,12 +235,16 @@ export const authService = {
   },
 
   getCurrentUser(): AuthSessionUser | null {
+    if (!memoryCurrentUser) {
+      memoryCurrentUser = getLocalAdminSession();
+    }
     return memoryCurrentUser;
   },
 
   setSession(user: AuthSessionUser | null, token: string | null): void {
     memoryCurrentUser = user;
     memorySessionToken = token;
+    setLocalAdminSession(user);
     // Purge any legacy browser-stored tokens or flags
     try {
       sessionStorage.removeItem('abf_admin_session_token');
@@ -259,7 +257,7 @@ export const authService = {
 
   subscribeSession(callback: (user: AuthSessionUser | null) => void): () => void {
     sessionListeners.add(callback);
-    callback(memoryCurrentUser);
+    callback(this.getCurrentUser());
     return () => {
       sessionListeners.delete(callback);
     };
@@ -494,179 +492,6 @@ export const authService = {
     const sessionUser = toAuthSessionUser(user, 'webauthn');
     this.setSession(sessionUser, serverToken);
     return sessionUser;
-  },
-
-  /**
-   * Full Google Sign-In for Admin Dashboard + Firestore Security Rules write/delete permissions.
-   */
-  async loginWithGoogle(): Promise<{
-    success: boolean;
-    user?: AuthSessionUser;
-    error?: string;
-  }> {
-    try {
-      const fbUser = await signInWithFirebaseGoogle();
-      const email = (fbUser.email || '').trim().toLowerCase();
-      if (!email || !fbUser.emailVerified) {
-        await signOutFirebase();
-        return { success: false, error: 'يجب استخدام حساب Google موثّق البريد الإلكتروني.' };
-      }
-
-      const isOwnerEmail = email === OWNER_FIREBASE_EMAIL;
-      let staffDocActive = false;
-      if (!isOwnerEmail) {
-        try {
-          const snap = await getDoc(doc(db, 'admin_roles', email));
-          staffDocActive = snap.exists() && snap.data()?.isActive === true;
-        } catch {
-          staffDocActive = false;
-        }
-      }
-
-      if (!isOwnerEmail && !staffDocActive) {
-        await signOutFirebase();
-        return {
-          success: false,
-          error: `الحساب (${email}) غير مخوّل للدخول إلى لوحة الإدارة. يرجى استخدام الحساب المعتمد (${OWNER_FIREBASE_EMAIL}).`,
-        };
-      }
-
-      // Exchange verified Firebase ID Token for server HMAC session token (for protected AI endpoints)
-      let serverToken: string | null = null;
-      try {
-        const idToken = await fbUser.getIdToken();
-        const res = await fetch('/api/auth/google-session', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ idToken }),
-        });
-        const ct = res.headers.get('content-type') || '';
-        if (ct.includes('application/json') && res.ok) {
-          const data = await res.json();
-          if (data?.authenticated && data?.adminSessionToken) {
-            serverToken = data.adminSessionToken;
-          }
-        }
-      } catch {
-        // Static host fallback still has full Firestore Auth credentials
-      }
-
-      const users = readLocalUsers();
-      const baseUser =
-        (isOwnerEmail
-          ? users.find((u) => normalizeUsername(u.username) === SUPER_ADMIN_USERNAME)
-          : users.find((u) => normalizeUsername(u.username) === email.split('@')[0])) ||
-        createDefaultSuperAdmin();
-
-      const resolvedUser: SystemUser = isOwnerEmail
-        ? {
-            ...baseUser,
-            fullName: fbUser.displayName || baseUser.fullName,
-            role: 'super_admin',
-            permissions: getDefaultPermissionsForRole('super_admin'),
-            isActive: true,
-          }
-        : {
-            ...baseUser,
-            id: `google_${fbUser.uid}`,
-            username: email.split('@')[0],
-            fullName: fbUser.displayName || email,
-            role: 'admin',
-            permissions: getDefaultPermissionsForRole('admin'),
-            isActive: true,
-          };
-
-      const sessionUser = toAuthSessionUser(resolvedUser, 'google', email);
-      this.setSession(sessionUser, serverToken);
-
-      await dataService.logSecurityEvent({
-        eventType: 'google_login_success',
-        username: resolvedUser.username,
-        email,
-        actorName: resolvedUser.fullName,
-        deviceName: detectSimpleDeviceName(),
-        authMethod: 'google',
-        result: 'success',
-        details: `تسجيل دخول ناجح بحساب Google المعتمد (${email}).`,
-      });
-
-      return { success: true, user: sessionUser };
-    } catch (err: any) {
-      const code = String(err?.code || '');
-      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
-        return { success: false, error: 'تم إلغاء نافذة تسجيل الدخول عبر Google.' };
-      }
-      if (code === 'auth/popup-blocked') {
-        return {
-          success: false,
-          error: 'قام المتصفح بحظر النافذة المنبثقة لـ Google. يرجى السماح بالنوافذ المنبثقة ثم إعادة المحاولة.',
-        };
-      }
-      return {
-        success: false,
-        error: err?.message || 'تعذر تسجيل الدخول عبر Google حالياً.',
-      };
-    }
-  },
-
-  /**
-   * Links a verified Google Firebase Auth session onto an already-active admin session
-   * so Firestore write/update/delete security rules immediately authorize the admin.
-   */
-  async linkFirebaseCloudSession(): Promise<{
-    success: boolean;
-    email?: string;
-    error?: string;
-  }> {
-    try {
-      const fbUser = await signInWithFirebaseGoogle();
-      const email = (fbUser.email || '').trim().toLowerCase();
-      if (!email || !fbUser.emailVerified) {
-        await signOutFirebase();
-        return { success: false, error: 'يجب اختيار حساب Google موثّق البريد الإلكتروني.' };
-      }
-
-      const isOwnerEmail = email === OWNER_FIREBASE_EMAIL;
-      let staffDocActive = false;
-      if (!isOwnerEmail) {
-        try {
-          const snap = await getDoc(doc(db, 'admin_roles', email));
-          staffDocActive = snap.exists() && snap.data()?.isActive === true;
-        } catch {
-          staffDocActive = false;
-        }
-      }
-
-      if (!isOwnerEmail && !staffDocActive) {
-        await signOutFirebase();
-        return {
-          success: false,
-          error: `الحساب (${email}) لا يملك صلاحية التعديل في قاعدة البيانات. يرجى تسجيل الدخول بحساب المالك (${OWNER_FIREBASE_EMAIL}).`,
-        };
-      }
-
-      if (memoryCurrentUser) {
-        memoryCurrentUser = {
-          ...memoryCurrentUser,
-          firebaseEmail: email,
-        };
-        sessionListeners.forEach((cb) => cb(memoryCurrentUser));
-      }
-
-      return { success: true, email };
-    } catch (err: any) {
-      const code = String(err?.code || '');
-      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
-        return { success: false, error: 'تم إلغاء نافذة ربط حساب Google.' };
-      }
-      if (code === 'auth/popup-blocked') {
-        return {
-          success: false,
-          error: 'قام المتصفح بحظر النافذة المنبثقة. يرجى السماح بالنوافذ المنبثقة ثم المحاولة مجدداً.',
-        };
-      }
-      return { success: false, error: err?.message || 'تعذر ربط حساب Google حالياً.' };
-    }
   },
 
   async createUser(input: {
@@ -996,7 +821,6 @@ export const authService = {
       details: `تسجيل خروج المستخدم (${prevUser?.username || 'إدارة'}).`,
     });
 
-    await signOutFirebase();
     this.setSession(null, null);
   },
 };

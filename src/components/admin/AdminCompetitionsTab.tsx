@@ -15,12 +15,10 @@ import {
 import {
   dataService,
   DBGameSession,
+  formatFriendlyArabicError,
   getSessionRoundCategoryNames,
   isMeaningfulCompetitionSession,
-  isPermissionDeniedError,
 } from '../../lib/dataService';
-import { auth } from '../../lib/firebase';
-import { authService } from '../../services/authService';
 import { Category } from '../../types';
 
 interface AdminCompetitionsTabProps {
@@ -80,30 +78,10 @@ export const AdminCompetitionsTab: React.FC<AdminCompetitionsTabProps> = ({
       await runDelete();
       setBanner({ type: 'success', text: 'تم حذف سجل المسابقة بنجاح.' });
     } catch (err: any) {
-      if (isPermissionDeniedError(err) && !auth.currentUser) {
-        const linked = await authService.linkFirebaseCloudSession();
-        if (linked.success) {
-          try {
-            await runDelete();
-            setBanner({ type: 'success', text: 'تم تفعيل الصلاحية وحذف سجل المسابقة بنجاح.' });
-            return;
-          } catch (retryErr: any) {
-            setBanner({ type: 'error', text: retryErr?.message || 'تعذر حذف السجل.' });
-            return;
-          }
-        }
-        setBanner({
-          type: 'error',
-          text: linked.error || 'يرجى تفعيل صلاحية الحذف عبر Google من الشريط العلوي أولاً.',
-        });
-      } else {
-        setBanner({
-          type: 'error',
-          text: isPermissionDeniedError(err)
-            ? 'يرجى تفعيل صلاحية الحذف عبر حساب Google المعتمد.'
-            : err?.message || 'تعذر حذف سجل المسابقة.',
-        });
-      }
+      setBanner({
+        type: 'error',
+        text: formatFriendlyArabicError(err, 'تعذر حذف سجل المسابقة.'),
+      });
     } finally {
       setDeletingId(null);
     }
@@ -114,21 +92,20 @@ export const AdminCompetitionsTab: React.FC<AdminCompetitionsTabProps> = ({
     setCleaningZero(true);
     setBanner(null);
 
-    const runCleanup = async () => {
+    try {
       const { deletedCount } = await dataService.purgeZeroScoreSessions();
       if (deletedCount > 0) {
-        await dataService.logActivity({
-          action: 'تنظيف السجلات التجريبية الصفرية (0-0)',
-          targetType: 'competition',
-          targetName: `${deletedCount} سجل صفري`,
-          actorEmail,
-        });
+        try {
+          await dataService.logActivity({
+            action: 'تنظيف السجلات التجريبية الصفرية (0-0)',
+            targetType: 'competition',
+            targetName: `${deletedCount} سجل صفري`,
+            actorEmail,
+          });
+        } catch {
+          // Non-blocking activity log
+        }
       }
-      return deletedCount;
-    };
-
-    try {
-      const deletedCount = await runCleanup();
       setBanner({
         type: 'success',
         text:
@@ -137,36 +114,10 @@ export const AdminCompetitionsTab: React.FC<AdminCompetitionsTabProps> = ({
             : 'لا توجد أي سجلات تجريبية صفرية (0 - 0) في قاعدة البيانات حالياً.',
       });
     } catch (err: any) {
-      if (isPermissionDeniedError(err) && !auth.currentUser) {
-        const linked = await authService.linkFirebaseCloudSession();
-        if (linked.success) {
-          try {
-            const deletedCount = await runCleanup();
-            setBanner({
-              type: 'success',
-              text:
-                deletedCount > 0
-                  ? `تم تفعيل الصلاحية وتنظيف ${deletedCount} سجل تجريبي (0 - 0) بنجاح.`
-                  : 'لا توجد سجلات تجريبية صفرية حالياً.',
-            });
-            return;
-          } catch (retryErr: any) {
-            setBanner({ type: 'error', text: retryErr?.message || 'تعذر تنظيف السجلات التجريبية.' });
-            return;
-          }
-        }
-        setBanner({
-          type: 'error',
-          text: linked.error || 'يرجى تفعيل صلاحية الحذف عبر Google من الشريط العلوي أولاً.',
-        });
-      } else {
-        setBanner({
-          type: 'error',
-          text: isPermissionDeniedError(err)
-            ? 'يرجى تفعيل صلاحية الحذف عبر حساب Google المعتمد من الشريط العلوي أولاً.'
-            : err?.message || 'حدث خطأ أثناء تنظيف السجلات التجريبية.',
-        });
-      }
+      setBanner({
+        type: 'error',
+        text: formatFriendlyArabicError(err, 'حدث خطأ أثناء تنظيف السجلات التجريبية.'),
+      });
     } finally {
       setCleaningZero(false);
     }

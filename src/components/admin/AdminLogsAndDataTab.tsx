@@ -21,11 +21,12 @@ import {
   dataService,
   DBAppSettings,
   DBGameSession,
+  formatFriendlyArabicError,
   isCompletedCompetitionSession,
   isMeaningfulCompetitionSession,
-  isPermissionDeniedError,
+  isNetworkOrOfflineError,
 } from '../../lib/dataService';
-import { auth } from '../../lib/firebase';
+import { dispatchQuestionsPurgedEvent } from '../../lib/adminSessionGuard';
 import { authService } from '../../services/authService';
 import { questionHistoryService } from '../../services/questionHistoryService';
 import { BRAND_ASSETS } from '../../lib/assets';
@@ -303,51 +304,66 @@ export const AdminLogsAndDataTab: React.FC<AdminLogsAndDataTabProps> = ({
     setPurgeError(null);
     setNotice(null);
 
-    const runPurge = async () => {
-      setPurgeProgress('جاري تصفير وحذف كامل الأسئلة من قاعدة البيانات...');
-      const { deletedCount, categoryCount } = await dataService.purgeAllQuestions((info) => {
-        if (info.deletedSoFar > 0) {
-          setPurgeProgress(`جاري تصفير الأسئلة... تم حذف ${info.deletedSoFar} سؤال حتى الآن`);
+    try {
+      const currentAdmin = authService.getCurrentUser();
+      if (!currentAdmin) {
+        setPurgeError('يجب تسجيل الدخول بحساب الإدارة المعتمد لإتمام عملية التصفير.');
+        return;
+      }
+
+      setPurgeProgress('جاري فحص الأقسام وتجهيز دفعات الحذف...');
+      let deletedCount = 0;
+      let categoryCount = 0;
+      let cloudNetworkError: any = null;
+
+      try {
+        const result = await dataService.purgeAllQuestions((info) => {
+          if (info.totalToDelete > 0) {
+            setPurgeProgress(`جاري الحذف... ${info.deletedSoFar} / ${info.totalToDelete} سؤال`);
+          } else {
+            setPurgeProgress(`جاري مسح الأقسام (${info.processedCategories} / ${info.totalCategories})...`);
+          }
+        });
+        deletedCount = result.deletedCount;
+        categoryCount = result.categoryCount;
+      } catch (cloudErr: any) {
+        if (isNetworkOrOfflineError(cloudErr)) {
+          cloudNetworkError = cloudErr;
         } else {
-          setPurgeProgress(`جاري مسح الأقسام (${info.processedCategories} / ${info.totalCategories})...`);
+          throw cloudErr;
         }
-      });
-      setPurgeProgress('جاري تصفير سجل الأسئلة المستهلكة (consumedIds / played_history)...');
+      }
+
+      setPurgeProgress('جاري تصفير التخزين المحلي وسجل الأسئلة المستهلكة (IndexedDB / localStorage)...');
       await questionHistoryService.resetDeviceHistory();
-      await dataService.logActivity({
-        action: 'حذف وتصفير كامل الأسئلة من الإعدادات المتقدمة',
-        targetType: 'question',
-        targetName: `${deletedCount} سؤال عبر ${categoryCount} قسم`,
-        actorEmail,
-      });
+      dispatchQuestionsPurgedEvent();
+
+      if (cloudNetworkError) {
+        setJustPurged(true);
+        setPurgeError(
+          `${formatFriendlyArabicError(cloudNetworkError)} تم تصفير التخزين المحلي وسجل الأسئلة المستهلكة وإعادة العدّاد إلى 0 على هذا الجهاز.`
+        );
+        return;
+      }
+
+      try {
+        await dataService.logActivity({
+          action: 'حذف وتصفير كامل الأسئلة من الإعدادات المتقدمة',
+          targetType: 'question',
+          targetName: `${deletedCount} سؤال عبر ${categoryCount} قسم`,
+          actorEmail,
+        });
+      } catch {
+        // Non-blocking activity log
+      }
+
       setJustPurged(true);
       setNotice(
         `تم حذف وتصفير ${deletedCount} سؤالاً من ${categoryCount} أقسام وتصفير سجل الأسئلة المستهلكة وإعادة العدّاد إلى 0 بنجاح.`
       );
-    };
-
-    try {
-      await runPurge();
       setPurgeModalOpen(false);
     } catch (err: any) {
-      if (isPermissionDeniedError(err) && !auth.currentUser) {
-        const linked = await authService.linkFirebaseCloudSession();
-        if (linked.success) {
-          try {
-            await runPurge();
-            setPurgeModalOpen(false);
-            return;
-          } catch (retryErr: any) {
-            setPurgeError(retryErr?.message || 'تعذر تنفيذ التصفير.');
-            return;
-          }
-        }
-        setPurgeError(linked.error || 'يرجى تفعيل صلاحية الحذف عبر Google من الشريط العلوي أولاً.');
-      } else if (isPermissionDeniedError(err)) {
-        setPurgeError('الحساب السحابي الحالي لا يملك صلاحية حذف الأسئلة. يرجى تسجيل الدخول بحساب المالك المعتمد.');
-      } else {
-        setPurgeError(err?.message || 'حدث خطأ أثناء تصفير الأسئلة.');
-      }
+      setPurgeError(formatFriendlyArabicError(err, 'حدث خطأ أثناء تصفير الأسئلة. يرجى المحاولة مجدداً.'));
     } finally {
       setPurgeBusy(false);
       setPurgeProgress(null);
