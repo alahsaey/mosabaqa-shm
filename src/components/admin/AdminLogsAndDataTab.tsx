@@ -12,6 +12,7 @@ import {
   Image as ImageIcon,
   Smartphone,
   Trash2,
+  RefreshCw,
 } from 'lucide-react';
 import { ActivityLogEntry, Category } from '../../types';
 import { dataService, DBAppSettings, DBGameSession } from '../../lib/dataService';
@@ -19,6 +20,7 @@ import { BRAND_ASSETS } from '../../lib/assets';
 import {
   appendLogoCacheBuster,
   isValidCustomLogoUrl,
+  makeAppShortName,
   optimizeLogoImage,
   syncDynamicPwaBranding,
 } from '../../services/pwaBrandingService';
@@ -56,6 +58,7 @@ export const AdminLogsAndDataTab: React.FC<AdminLogsAndDataTabProps> = ({
   const [logo192Url, setLogo192Url] = useState(settings.logo192Url || '');
   const [logoMetaInfo, setLogoMetaInfo] = useState<string | null>(null);
   const [uploadingLogo, setUploadingLogo] = useState(false);
+  const [applyingIcon, setApplyingIcon] = useState(false);
   const [correctUrl, setCorrectUrl] = useState(settings.correctSoundUrl || '');
   const [wrongUrl, setWrongUrl] = useState(settings.wrongSoundUrl || '');
   const [victoryUrl, setVictoryUrl] = useState(settings.victorySoundUrl || '');
@@ -98,22 +101,71 @@ export const AdminLogsAndDataTab: React.FC<AdminLogsAndDataTabProps> = ({
       const optimized = await optimizeLogoImage(file);
       const kb512 = Math.max(1, Math.round(optimized.bytes512 / 1024));
       const kb192 = Math.max(1, Math.round(optimized.bytes192 / 1024));
-      const fmt =
-        optimized.mimeType === 'image/webp'
-          ? 'WebP'
-          : optimized.mimeType === 'image/png'
-            ? 'PNG'
-            : 'JPEG';
       setLogoUrl(optimized.logo512);
       setLogo192Url(optimized.logo192);
-      setLogoMetaInfo(`512×512 (${kb512} KB) • 192×192 (${kb192} KB) • ${fmt}`);
+      setLogoMetaInfo(`512×512 (${kb512} KB) • 192×192 (${kb192} KB) • PNG`);
       setNotice(
-        `تم ضغط وتجهيز الشعار تلقائياً إلى 512×512 (${kb512} كيلوبايت) و192×192 (${kb192} كيلوبايت). اضغط «حفظ الإعدادات» لتحديث أيقونة التطبيق فوراً.`
+        `تم تجهيز الشعار بصيغة PNG خفيفة بمقاسي 512×512 (${kb512} كيلوبايت) و192×192 (${kb192} كيلوبايت). اضغط «تحديث أيقونة التطبيق» أو «حفظ الإعدادات» لتفعيلها فوراً في نافذة التثبيت.`
       );
     } catch {
       setNotice('تعذر معالجة ملف الصورة. يرجى المحاولة بصورة أخرى.');
     } finally {
       setUploadingLogo(false);
+    }
+  };
+
+  const handleRefreshAppIcon = async () => {
+    setApplyingIcon(true);
+    setNotice(null);
+    try {
+      const nowStamp = Date.now();
+      const trimmedLogo = logoUrl.trim();
+      const trimmedLogo192 = logo192Url.trim();
+      const cacheBustedLogo =
+        trimmedLogo && isValidCustomLogoUrl(trimmedLogo)
+          ? appendLogoCacheBuster(trimmedLogo, nowStamp)
+          : '';
+      const cacheBustedLogo192 =
+        trimmedLogo192 && isValidCustomLogoUrl(trimmedLogo192)
+          ? appendLogoCacheBuster(trimmedLogo192, nowStamp)
+          : cacheBustedLogo;
+      const resolvedName = compName.trim() || 'مسابقة ابوالفواطم';
+      const resolvedSlogan = compSlogan.trim();
+
+      await dataService.updateSettings({
+        competitionName: resolvedName,
+        competitionSlogan: resolvedSlogan,
+        logoUrl: cacheBustedLogo,
+        logo192Url: cacheBustedLogo ? cacheBustedLogo192 : '',
+        logoUpdatedAt: nowStamp,
+      });
+
+      await syncDynamicPwaBranding(
+        {
+          logoUrl: cacheBustedLogo,
+          logo192Url: cacheBustedLogo ? cacheBustedLogo192 : '',
+          logoUpdatedAt: nowStamp,
+          competitionName: resolvedName,
+          competitionSlogan: resolvedSlogan,
+        },
+        { force: true }
+      );
+
+      await dataService.logActivity({
+        action: 'تحديث وتوحيد أيقونة تثبيت التطبيق (PWA Dynamic Manifest 512/192 PNG)',
+        targetType: 'settings',
+        actorEmail,
+      });
+
+      setLogoUrl(cacheBustedLogo);
+      setLogo192Url(cacheBustedLogo ? cacheBustedLogo192 : '');
+      setNotice(
+        'تم تحديث أيقونة التطبيق وملف التثبيت (Dynamic Manifest) بنجاح بمقاسي 192×192 و512×512 PNG — ستظهر الأيقونة الجديدة فوراً في نافذة تثبيت التطبيق.'
+      );
+    } catch {
+      setNotice('تعذر تحديث أيقونة التطبيق حالياً. تحقق من الاتصال أو صلاحية الصورة.');
+    } finally {
+      setApplyingIcon(false);
     }
   };
 
@@ -149,13 +201,16 @@ export const AdminLogsAndDataTab: React.FC<AdminLogsAndDataTabProps> = ({
         soundVolumes,
       });
 
-      await syncDynamicPwaBranding({
-        logoUrl: cacheBustedLogo,
-        logo192Url: cacheBustedLogo ? cacheBustedLogo192 : '',
-        logoUpdatedAt: nowStamp,
-        competitionName: resolvedName,
-        competitionSlogan: resolvedSlogan,
-      });
+      await syncDynamicPwaBranding(
+        {
+          logoUrl: cacheBustedLogo,
+          logo192Url: cacheBustedLogo ? cacheBustedLogo192 : '',
+          logoUpdatedAt: nowStamp,
+          competitionName: resolvedName,
+          competitionSlogan: resolvedSlogan,
+        },
+        { force: true }
+      );
 
       await dataService.logActivity({
         action: 'تحديث الإعدادات العامة وشعار التطبيق المحسّن (PWA 512/192) والصوتيات',
@@ -164,7 +219,7 @@ export const AdminLogsAndDataTab: React.FC<AdminLogsAndDataTabProps> = ({
       });
       setLogoUrl(cacheBustedLogo);
       setLogo192Url(cacheBustedLogo ? cacheBustedLogo192 : '');
-      setNotice('تم حفظ الإعدادات وتحديث شعار وأيقونة التطبيق (512×512 و192×192) وتجاوز الكاش تلقائياً.');
+      setNotice('تم حفظ الإعدادات وتوحيد شعار وأيقونة تثبيت التطبيق (512×512 و192×192 PNG) وتجاوز الكاش تلقائياً.');
     } finally {
       setSaving(false);
     }
@@ -362,29 +417,35 @@ export const AdminLogsAndDataTab: React.FC<AdminLogsAndDataTabProps> = ({
 
         {/* Dynamic PWA App Icon & Logo Manager */}
         <div className="pt-4 border-t border-[#E6DFD1] grid grid-cols-1 md:grid-cols-12 gap-4 items-center">
-          <div className="md:col-span-4 flex items-center gap-3.5 p-3.5 rounded-2xl bg-[#FAF7F2] border border-[#E6DFD1]">
-            <div className="relative shrink-0">
-              <img
-                src={isValidCustomLogoUrl(logoUrl) ? logoUrl : BRAND_ASSETS.emblem}
-                alt="معاينة شعار التطبيق"
-                className="w-16 h-16 rounded-2xl object-cover border-2 border-[#C9A24D] bg-[#0B192C] shadow-sm"
-                onError={(e) => {
-                  e.currentTarget.src = BRAND_ASSETS.emblem;
-                }}
-              />
-              <span className="absolute -bottom-1 -left-1 w-6 h-6 rounded-lg bg-[#0B192C] border border-[#C9A24D] flex items-center justify-center">
-                <Smartphone className="w-3.5 h-3.5 text-[#D9B768]" />
+          {/* Live Mobile Home Screen Icon Preview */}
+          <div className="md:col-span-5 p-4 rounded-2xl bg-[#0B192C] border border-[#C9A24D]/40 text-white flex items-center gap-4 shadow-sm">
+            <div className="flex flex-col items-center shrink-0">
+              <div className="relative w-[68px] h-[68px] rounded-[18px] overflow-hidden border-2 border-[#C9A24D] bg-[#0B192C] shadow-md">
+                <img
+                  src={isValidCustomLogoUrl(logoUrl) ? logoUrl : BRAND_ASSETS.emblem}
+                  alt="معاينة أيقونة الشاشة الرئيسية"
+                  className="w-full h-full object-contain p-1"
+                  onError={(e) => {
+                    e.currentTarget.src = BRAND_ASSETS.emblem;
+                  }}
+                />
+              </div>
+              <span className="mt-1.5 text-[10px] font-bold text-[#FAF7F2] max-w-[78px] truncate text-center">
+                {makeAppShortName(compName)}
               </span>
             </div>
-            <div className="min-w-0 space-y-1">
-              <div className="text-xs font-extrabold text-[#0B192C]">معاينة أيقونة الجوال</div>
-              <p className="text-[11px] text-slate-500 leading-relaxed">
-                تُحدّث تلقائياً أيقونة التثبيت (192 و 512)، أيقونة الآيفون، وأيقونة المتصفح.
+            <div className="min-w-0 space-y-1.5">
+              <div className="flex items-center gap-1.5 text-xs font-extrabold text-[#D9B768]">
+                <Smartphone className="w-3.5 h-3.5 shrink-0" />
+                <span>معاينة شاشة الجوال</span>
+              </div>
+              <p className="text-[11px] text-slate-300 leading-relaxed">
+                هكذا ستظهر أيقونة التطبيق في نافذة التثبيت وعلى الشاشة الرئيسية (192×192 و512×512 PNG).
               </p>
             </div>
           </div>
 
-          <div className="md:col-span-8 space-y-2.5">
+          <div className="md:col-span-7 space-y-2.5">
             <div className="flex flex-wrap items-center gap-2">
               <label className="px-4 py-2 rounded-xl bg-[#0B192C] hover:bg-[#13253E] text-[#D9B768] text-xs font-bold inline-flex items-center gap-2 cursor-pointer transition-colors">
                 {uploadingLogo ? <Loader2 className="w-4 h-4 animate-spin" /> : <ImageIcon className="w-4 h-4" />}
@@ -397,6 +458,20 @@ export const AdminLogsAndDataTab: React.FC<AdminLogsAndDataTabProps> = ({
                   className="hidden"
                 />
               </label>
+
+              <button
+                type="button"
+                onClick={handleRefreshAppIcon}
+                disabled={applyingIcon || uploadingLogo}
+                className="px-4 py-2 rounded-xl bg-[#0F766E] hover:bg-[#115E59] disabled:opacity-60 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+              >
+                {applyingIcon ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <RefreshCw className="w-3.5 h-3.5" />
+                )}
+                <span>{applyingIcon ? 'جاري التحديث...' : 'تحديث أيقونة التطبيق'}</span>
+              </button>
 
               {logoUrl && (
                 <button
@@ -416,13 +491,13 @@ export const AdminLogsAndDataTab: React.FC<AdminLogsAndDataTabProps> = ({
 
             {logoMetaInfo && (
               <div className="px-3 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px] font-bold font-mono inline-block">
-                ضغط ذكي تلقائي (&lt;120 KB): {logoMetaInfo}
+                تجهيز تلقائي خفيف (&lt;100 KB): {logoMetaInfo}
               </div>
             )}
 
             <div>
               <label className="text-[11px] font-bold text-slate-500 block mb-1">
-                أو أدخل رابط شعار مباشر (HTTPS — يُضاف له معامل زمني تلقائي ?v= لتحديث الكاش)
+                أو أدخل رابط شعار مباشر (HTTPS — يُحوّل تلقائياً إلى PNG في Manifest التثبيت)
               </label>
               <input
                 type="text"
@@ -434,7 +509,7 @@ export const AdminLogsAndDataTab: React.FC<AdminLogsAndDataTabProps> = ({
                 }}
                 placeholder={
                   logoUrl.startsWith('data:image/')
-                    ? 'تم ضغط الشعار تلقائياً بمقاسي 512×512 و192×192 (<120 KB) — يمكنك لصق رابط بديل هنا إذا رغبت'
+                    ? 'تم تجهيز الشعار تلقائياً بصيغة PNG بمقاسي 512×512 و192×192 (<100 KB)'
                     : 'https://example.com/logo.png'
                 }
                 className="w-full px-3.5 py-2 rounded-xl bg-[#FAF7F2] border border-[#E6DFD1] text-xs font-mono dir-ltr"

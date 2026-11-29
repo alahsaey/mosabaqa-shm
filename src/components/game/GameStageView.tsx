@@ -83,6 +83,8 @@ interface GameStageViewProps {
   }) => Promise<void>;
   onFinishCompetition: () => void;
   onReturnHome: () => void;
+  isTvBroadcastMode?: boolean;
+  onToggleTvBroadcastMode?: () => void;
   playSound?: (type: SoundEffectType) => void;
 }
 
@@ -104,6 +106,7 @@ export const GameStageView: React.FC<GameStageViewProps> = ({
   onJudgeQuestion,
   onFinishCompetition,
   onReturnHome,
+  isTvBroadcastMode = false,
   playSound,
 }) => {
   const boardTurnTeam = session.teams.find((t) => t.id === session.currentTurn) || session.teams[0];
@@ -145,7 +148,21 @@ export const GameStageView: React.FC<GameStageViewProps> = ({
   const expireSentKeyRef = useRef<string>('');
   const legacyInitKeyRef = useRef<string>('');
   const submittingRef = useRef<boolean>(false);
+  const lastActionTapRef = useRef<number>(0);
   const autoReturnTimeoutRef = useRef<number | null>(null);
+
+  const canAcceptTap = (minGapMs = 320): boolean => {
+    const now = Date.now();
+    if (now - lastActionTapRef.current < minGapMs) return false;
+    lastActionTapRef.current = now;
+    return true;
+  };
+
+  const handleDebouncedSelectQuestion = (categoryId: string, questionId: string) => {
+    if (!canAcceptTap(350)) return;
+    playSound?.('click');
+    onSelectQuestion(categoryId, questionId);
+  };
 
   // Reset local stage state cleanly ONLY when selected question changes
   useEffect(() => {
@@ -500,7 +517,8 @@ export const GameStageView: React.FC<GameStageViewProps> = ({
       !selectedCategory ||
       !activeQState ||
       isQuestionLocked ||
-      submittingRef.current
+      submittingRef.current ||
+      !canAcceptTap(350)
     ) {
       return;
     }
@@ -560,7 +578,7 @@ export const GameStageView: React.FC<GameStageViewProps> = ({
   };
 
   const handleHostJudge = async (outcome: 'correct' | 'wrong' | 'skip') => {
-    if (!selectedCategory || !selectedQuestion || isQuestionLocked || submittingRef.current) return;
+    if (!selectedCategory || !selectedQuestion || isQuestionLocked || submittingRef.current || !canAcceptTap(350)) return;
     submittingRef.current = true;
 
     try {
@@ -656,20 +674,24 @@ export const GameStageView: React.FC<GameStageViewProps> = ({
   ]);
 
   return (
-    <div className="w-full max-w-[1560px] mx-auto space-y-6 pb-16">
-      {/* Responsive Live Scoreboard with Glowing Active Turn Indicator & Lifelines Status */}
+    <div
+      className={`w-full mx-auto pb-8 sm:pb-12 ${
+        isTvBroadcastMode ? 'max-w-[1920px] space-y-3 sm:space-y-4' : 'max-w-[1640px] space-y-4 sm:space-y-5'
+      }`}
+    >
+      {/* Responsive Live Scoreboard with High-Contrast Active Turn Indicator & Lifelines Status */}
       <div
         className={
           session.teams.length <= 2
-            ? 'grid grid-cols-1 md:grid-cols-12 gap-4 items-stretch'
-            : 'space-y-4'
+            ? 'grid grid-cols-1 md:grid-cols-12 gap-3 items-stretch'
+            : 'space-y-3'
         }
       >
         <div
           className={
             session.teams.length <= 2
               ? 'contents'
-              : `grid grid-cols-1 sm:grid-cols-2 ${session.teams.length === 3 ? 'lg:grid-cols-3' : 'lg:grid-cols-4'} gap-4`
+              : `grid grid-cols-1 sm:grid-cols-2 ${session.teams.length === 3 ? 'lg:grid-cols-3' : 'lg:grid-cols-4'} gap-3`
           }
         >
           {session.teams.map((team) => {
@@ -697,23 +719,27 @@ export const GameStageView: React.FC<GameStageViewProps> = ({
                     onSwitchTurn(team.id);
                   }
                 }}
-                className={`${session.teams.length <= 2 ? 'md:col-span-5' : ''} rounded-2xl p-4 sm:p-5 border transition-all duration-300 text-right relative overflow-hidden ${
+                className={`${session.teams.length <= 2 ? 'md:col-span-5' : ''} rounded-2xl p-3 sm:p-4 border-2 gpu-interactive text-right relative overflow-hidden ${
                   !selectedQuestion ? 'cursor-pointer' : ''
                 } ${
                   isTurn
-                    ? 'bg-[#0B192C] text-white border-[#C9A24D] ring-2 ring-[#C9A24D] shadow-[0_0_26px_rgba(201,162,77,0.42)]'
-                    : 'bg-white text-[#0B192C] border-[#E6DFD1] hover:border-[#C9A24D]/50'
+                    ? isTvBroadcastMode
+                      ? 'bg-[#050C18] text-white border-[#F4D98E]'
+                      : 'bg-[#0B192C] text-white border-[#C9A24D]'
+                    : isTvBroadcastMode
+                      ? 'bg-[#0E1E34] text-slate-100 border-white/15 hover:border-[#C9A24D]/60'
+                      : 'bg-white text-[#0B192C] border-[#E6DFD1] hover:border-[#C9A24D]/60'
                 }`}
               >
                 {isTurn && (
                   <div className="absolute top-0 inset-x-0 h-1 bg-gradient-to-l from-[#C9A24D] via-[#F4D98E] to-[#C9A24D]" />
                 )}
 
-                <div className="flex items-center justify-between gap-3">
-                  <div className="flex items-center gap-3 min-w-0">
+                <div className="flex items-center justify-between gap-2.5 min-w-0">
+                  <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
                     <div
-                      className={`w-11 h-11 rounded-xl text-white font-display font-extrabold text-lg flex items-center justify-center shrink-0 border ${
-                        isTurn ? 'border-[#C9A24D] shadow-[0_0_14px_rgba(201,162,77,0.45)]' : 'border-white/25'
+                      className={`w-10 h-10 sm:w-11 sm:h-11 rounded-xl text-white font-display font-extrabold text-base sm:text-lg flex items-center justify-center shrink-0 border ${
+                        isTurn ? 'border-[#F4D98E]' : 'border-white/25'
                       }`}
                       style={{ backgroundColor: color }}
                     >
@@ -721,24 +747,27 @@ export const GameStageView: React.FC<GameStageViewProps> = ({
                     </div>
                     <div className="min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">
-                        <h2 className="font-display font-extrabold text-lg truncate">{team.name}</h2>
+                        <h2 className="font-display font-extrabold text-base sm:text-lg truncate">{team.name}</h2>
                         {isTurn && (
-                          <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg bg-[#C9A24D]/20 border border-[#C9A24D]/60 text-[11px] font-extrabold text-[#F4D98E] whitespace-nowrap">
-                            <span className="w-2 h-2 rounded-full bg-[#F4D98E] animate-pulse" />
+                          <span className="inline-flex items-center px-2 py-0.5 rounded-lg bg-[#C9A24D]/20 border border-[#C9A24D]/60 text-[11px] font-extrabold text-[#F4D98E] whitespace-nowrap">
                             {selectedQuestion
-                              ? `يملك حق الإجابة (${phaseTotalSec} ث)`
+                              ? `حق الإجابة (${phaseTotalSec} ث)`
                               : 'الدور الحالي'}
                           </span>
                         )}
                         {isLockedOut && (
                           <span className="text-[11px] font-bold text-slate-400 inline-flex items-center gap-1 whitespace-nowrap">
                             <Lock className="w-3 h-3" />
-                            {currentPhase === 'first' ? 'ينتظر انتهاء وقت الفريق الأول' : 'انتهى وقته'}
+                            {currentPhase === 'first' ? 'بانتظار دوره' : 'انتهى وقته'}
                           </span>
                         )}
                       </div>
                       {team.participants && team.participants.length > 0 && (
-                        <p className={`text-xs truncate mt-0.5 ${isTurn ? 'text-slate-300' : 'text-slate-500'}`}>
+                        <p
+                          className={`text-xs truncate mt-0.5 ${
+                            isTurn || isTvBroadcastMode ? 'text-slate-300' : 'text-slate-500'
+                          }`}
+                        >
                           {team.participants.join('، ')}
                         </p>
                       )}
@@ -747,13 +776,17 @@ export const GameStageView: React.FC<GameStageViewProps> = ({
 
                   <div className="text-left shrink-0">
                     <div
-                      className={`text-3xl font-extrabold font-mono tabular-nums ${
-                        isTurn ? 'text-[#F4D98E]' : 'text-[#0B192C]'
+                      className={`fluid-score-num font-extrabold font-mono tabular-nums ${
+                        isTurn ? 'text-[#F4D98E]' : isTvBroadcastMode ? 'text-white' : 'text-[#0B192C]'
                       }`}
                     >
                       {team.score}
                     </div>
-                    <div className={`text-[11px] font-semibold ${isTurn ? 'text-slate-300' : 'text-slate-500'}`}>
+                    <div
+                      className={`text-[11px] font-semibold ${
+                        isTurn || isTvBroadcastMode ? 'text-slate-300' : 'text-slate-500'
+                      }`}
+                    >
                       نقطة
                     </div>
                   </div>
@@ -774,7 +807,7 @@ export const GameStageView: React.FC<GameStageViewProps> = ({
                             ? 'bg-white/5 border-white/10 text-slate-500 line-through'
                             : 'bg-slate-100 border-slate-200 text-slate-400 line-through'
                           : isTeamDoubleArmed
-                            ? 'bg-[#C9A24D] border-[#F4D98E] text-[#0B192C] animate-pulse'
+                            ? 'bg-[#C9A24D] border-[#F4D98E] text-[#0B192C]'
                             : isTurn
                               ? 'bg-[#C9A24D]/20 border-[#C9A24D]/50 text-[#F4D98E]'
                               : 'bg-[#FAF7F2] border-[#C9A24D]/50 text-[#9B7729]'
@@ -903,19 +936,23 @@ export const GameStageView: React.FC<GameStageViewProps> = ({
 
       {/* MAIN AREA: Either Question TV Stage OR Category Board */}
       {selectedQuestion && selectedCategory ? (
-        <div className="bg-[#0B192C] text-[#FAF7F2] rounded-3xl border border-[#C9A24D]/40 shadow-2xl overflow-hidden">
+        <div
+          className={`tv-stage-panel bg-[#0B192C] text-[#FAF7F2] rounded-2xl sm:rounded-3xl border-2 border-[#C9A24D]/45 shadow-2xl overflow-hidden ${
+            isTvBroadcastMode ? 'w-full' : 'w-full max-w-5xl mx-auto'
+          }`}
+        >
           {/* TV Stage Header */}
-          <div className="px-6 py-4 bg-[#07111E] border-b border-white/10 flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-3 text-right">
+          <div className="px-4 sm:px-6 py-3.5 sm:py-4 bg-[#07111E] border-b border-white/10 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3 text-right min-w-0">
               <button
                 type="button"
                 onClick={() => {
                   playSound?.('click');
                   onBackToBoard();
                 }}
-                className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 text-xs font-bold text-slate-200 flex items-center gap-1.5 cursor-pointer"
+                className="min-h-[44px] px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-bold text-slate-100 flex items-center gap-1.5 cursor-pointer shrink-0 gpu-interactive"
               >
-                <ArrowRight className="w-3.5 h-3.5" />
+                <ArrowRight className="w-4 h-4" />
                 <span>اللوحة</span>
               </button>
               <div>
@@ -1178,7 +1215,7 @@ export const GameStageView: React.FC<GameStageViewProps> = ({
           )}
 
           {/* TV Question Body */}
-          <div className="p-6 sm:p-10 space-y-8 text-right">
+          <div className="p-4 sm:p-8 lg:p-10 space-y-6 sm:space-y-8 text-right">
             {selectedQuestion.letter && (
               <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-xl bg-[#13253E] border border-[#C9A24D]/40 text-sm font-bold text-[#D9B768]">
                 <span>الحرف المعتمد:</span>
@@ -1186,16 +1223,18 @@ export const GameStageView: React.FC<GameStageViewProps> = ({
               </div>
             )}
 
-            <h2 className="font-display font-extrabold text-2xl sm:text-4xl text-white leading-relaxed">
+            <h2 className="font-display font-extrabold fluid-question-text text-white">
               {selectedQuestion.text}
             </h2>
 
             {selectedQuestion.imageUrl && (
-              <div className="max-w-lg rounded-2xl overflow-hidden border border-white/15 bg-[#07111E]">
+              <div className="max-w-xl rounded-2xl overflow-hidden border border-white/15 bg-[#07111E]">
                 <img
                   src={selectedQuestion.imageUrl}
                   alt="وسائط السؤال"
-                  className="w-full max-h-64 object-contain"
+                  loading="lazy"
+                  decoding="async"
+                  className="w-full max-h-72 object-contain"
                   onError={(e) => {
                     e.currentTarget.style.display = 'none';
                   }}
@@ -1219,23 +1258,23 @@ export const GameStageView: React.FC<GameStageViewProps> = ({
             {/* Interactive Options (if MCQ or True/False) */}
             {effectiveOptions.length > 0 && (
               <div className="space-y-4">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
                   {effectiveOptions.map((opt, idx) => {
                     const isPicked = selectedOption === opt;
                     const isCorrectOpt = normalizeArabic(opt) === normalizeArabic(selectedQuestion.answer);
                     let styleClass =
-                      'bg-[#13253E] border-white/15 text-white hover:border-[#C9A24D]/70';
+                      'bg-[#13253E] border-white/20 text-white hover:border-[#F4D98E]';
 
                     if (answerRevealed) {
                       if (isCorrectOpt) {
-                        styleClass = 'bg-emerald-900/70 border-emerald-400 text-white';
+                        styleClass = 'bg-emerald-900/80 border-emerald-400 text-white';
                       } else if (isPicked && !isCorrectOpt) {
-                        styleClass = 'bg-rose-900/70 border-rose-400 text-rose-100';
+                        styleClass = 'bg-rose-900/80 border-rose-400 text-rose-100';
                       } else {
                         styleClass = 'bg-[#13253E]/50 border-white/10 text-slate-400';
                       }
                     } else if (isPicked) {
-                      styleClass = 'bg-[#C9A24D] border-[#D9B768] text-[#0B192C] font-extrabold';
+                      styleClass = 'bg-[#C9A24D] border-[#F4D98E] text-[#0B192C] font-extrabold';
                     }
 
                     return (
@@ -1247,14 +1286,14 @@ export const GameStageView: React.FC<GameStageViewProps> = ({
                           playSound?.('click');
                           setSelectedOption(opt);
                         }}
-                        className={`p-4 rounded-2xl border text-right font-bold text-base sm:text-lg transition-all flex items-center gap-3 ${
+                        className={`tv-option-card min-h-[54px] p-3.5 sm:p-4 rounded-2xl border text-right font-bold fluid-option-text gpu-interactive flex items-center gap-3 ${
                           answerRevealed || isQuestionLocked ? 'cursor-not-allowed' : 'cursor-pointer'
                         } ${styleClass}`}
                       >
-                        <span className="w-8 h-8 rounded-lg bg-black/20 flex items-center justify-center font-mono text-sm shrink-0">
+                        <span className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg bg-black/25 flex items-center justify-center font-mono text-sm sm:text-base shrink-0">
                           {idx + 1}
                         </span>
-                        <span className="flex-1">{opt}</span>
+                        <span className="flex-1 min-w-0 break-words">{opt}</span>
                       </button>
                     );
                   })}
@@ -1266,7 +1305,7 @@ export const GameStageView: React.FC<GameStageViewProps> = ({
                       type="button"
                       disabled={!selectedOption || isQuestionLocked}
                       onClick={handleConfirmOption}
-                      className="px-7 py-3 bg-[#C9A24D] hover:bg-[#D9B768] disabled:opacity-40 disabled:cursor-not-allowed text-[#0B192C] font-display font-extrabold text-sm rounded-xl cursor-pointer transition-colors"
+                      className="w-full sm:w-auto min-h-[50px] px-7 py-3 bg-[#C9A24D] hover:bg-[#D9B768] disabled:opacity-40 disabled:cursor-not-allowed text-[#0B192C] font-display font-extrabold text-sm sm:text-base rounded-xl cursor-pointer gpu-interactive"
                     >
                       اعتماد الإجابة لـ {answeringTeam?.name}
                     </button>
@@ -1327,7 +1366,7 @@ export const GameStageView: React.FC<GameStageViewProps> = ({
                 <div className="flex items-start justify-between gap-4 flex-wrap">
                   <div>
                     <span className="text-xs font-bold text-emerald-400">الإجابة الصحيحة المعتمدة</span>
-                    <h3 className="font-display font-extrabold text-2xl sm:text-3xl text-white mt-1">
+                    <h3 className="font-display font-extrabold fluid-answer-text text-white mt-1">
                       {selectedQuestion.answer}
                     </h3>
                   </div>
@@ -1420,26 +1459,35 @@ export const GameStageView: React.FC<GameStageViewProps> = ({
           </div>
         </div>
       ) : (
-        /* 6-Category × 6-Question (36 Questions) Split-Dual-Card Game Board */
-        <div className="space-y-5">
+        /* 6-Category × 6-Question (36 Questions) Adaptive Broadcast Board */
+        <div className="space-y-3.5 sm:space-y-4">
           {/* Board Header & Active Team 2X Lifeline Control Bar */}
-          <div className="surface-card rounded-2xl p-4 sm:p-5 flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-4 text-right border border-[#E6DFD1]">
-            <div>
+          <div
+            className={`rounded-2xl p-3.5 sm:p-4 flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3 text-right border ${
+              isTvBroadcastMode
+                ? 'bg-[#0D1D35] border-[#C9A24D]/45 text-white'
+                : 'surface-card border-[#E6DFD1]'
+            }`}
+          >
+            <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
-                <h2 className="font-display font-extrabold text-xl sm:text-2xl text-[#0B192C]">
+                <h2
+                  className={`font-display font-extrabold text-lg sm:text-xl ${
+                    isTvBroadcastMode ? 'text-white' : 'text-[#0B192C]'
+                  }`}
+                >
                   لوحة التنافس ({boardCategories.length} أقسام • {maxBoardQuestions} سؤالاً)
                 </h2>
-                <span className="px-2.5 py-1 rounded-lg bg-[#0B192C] text-[#F4D98E] text-xs font-bold inline-flex items-center gap-1.5">
-                  <span className="w-2 h-2 rounded-full bg-[#F4D98E] animate-pulse" />
-                  <span>دور {boardTurnTeam?.name}</span>
+                <span className="px-2.5 py-1 rounded-lg bg-[#0B192C] border border-[#C9A24D]/50 text-[#F4D98E] text-xs font-bold inline-flex items-center">
+                  دور {boardTurnTeam?.name}
                 </span>
               </div>
-              <p className="text-xs text-slate-600 mt-1">
-                كل مستوى نقاط يحتوي على بطاقة مزدوجة مقسومة إلى نصفين (سؤال 1 | سؤال 2) — 60 ثانية لصاحب الدور و30 ثانية للتحويل.
+              <p className={`text-xs mt-1 ${isTvBroadcastMode ? 'text-slate-300' : 'text-slate-600'}`}>
+                كل مستوى يحتوي على بطاقة مزدوجة (سؤال 1 | سؤال 2) — 60 ثانية لصاحب الدور و30 ثانية للتحويل.
               </p>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2.5">
+            <div className="flex flex-wrap items-center gap-2">
               {/* Arm 2X Double Points Lifeline before picking a card */}
               {boardTurnTeam && (
                 <button
@@ -1449,21 +1497,21 @@ export const GameStageView: React.FC<GameStageViewProps> = ({
                     playSound?.('click');
                     onToggleArmDoublePoints();
                   }}
-                  className={`px-4 py-2.5 rounded-xl border font-extrabold text-xs inline-flex items-center gap-2 transition-all ${
+                  className={`min-h-[44px] px-3.5 py-2 rounded-xl border font-extrabold text-xs inline-flex items-center gap-2 gpu-interactive ${
                     boardTurnTeam.lifelines?.doublePointsUsed
                       ? 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed line-through'
                       : isDoubleArmedForBoardTurn
-                        ? 'bg-[#C9A24D] border-[#9B7729] text-[#0B192C] shadow-[0_0_20px_rgba(201,162,77,0.55)] ring-2 ring-[#C9A24D]/50 cursor-pointer'
-                        : 'bg-[#0B192C] hover:bg-[#13253E] border-[#C9A24D]/60 text-[#F4D98E] cursor-pointer shadow-sm'
+                        ? 'bg-[#C9A24D] border-[#F4D98E] text-[#0B192C] ring-2 ring-[#C9A24D]/60 cursor-pointer'
+                        : 'bg-[#0B192C] hover:bg-[#13253E] border-[#C9A24D]/60 text-[#F4D98E] cursor-pointer'
                   }`}
                 >
-                  <Zap className="w-4 h-4" />
+                  <Zap className="w-4 h-4 shrink-0" />
                   <span>
                     {boardTurnTeam.lifelines?.doublePointsUsed
                       ? `مضاعفة 2X (${boardTurnTeam.name}: مُستخدمة)`
                       : isDoubleArmedForBoardTurn
-                        ? `2X مُفعّلة لـ ${boardTurnTeam.name} — اختر بطاقة الآن!`
-                        : `تفعيل مضاعفة النقاط 2X لـ ${boardTurnTeam.name}`}
+                        ? `2X مُفعّلة — اختر بطاقة الآن!`
+                        : `مضاعفة 2X لـ ${boardTurnTeam.name}`}
                   </span>
                 </button>
               )}
@@ -1474,7 +1522,7 @@ export const GameStageView: React.FC<GameStageViewProps> = ({
                   playSound?.('click');
                   onReturnHome();
                 }}
-                className="px-3.5 py-2.5 bg-white border border-[#E6DFD1] hover:bg-[#F3EFE6] text-xs font-bold text-[#0B192C] rounded-xl cursor-pointer"
+                className="min-h-[44px] px-3.5 py-2 bg-white border border-[#E6DFD1] hover:bg-[#F3EFE6] text-xs font-bold text-[#0B192C] rounded-xl cursor-pointer gpu-interactive"
               >
                 حفظ والعودة
               </button>
@@ -1542,8 +1590,11 @@ export const GameStageView: React.FC<GameStageViewProps> = ({
             </div>
           )}
 
-          {/* Responsive 6-Category Matrix (6 cols on 2xl TV screens, 3x2 on desktop, 2x3 on tablet, 1 col on mobile) */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-6 gap-4">
+          {/* Adaptive 6-Category Matrix:
+              - Portrait Mobile (<640px): 1 col (<390px) or compact 2 cols (390-639px)
+              - Landscape Mobile & Tablet (640-1024px): 3 cols (2 rows × 3 cols — ideal for phone-to-TV horizontal casting)
+              - Desktop & Smart TV (>1024px / 65"+): 3 cols on lg, 6 full-screen cols on xl/2xl */}
+          <div className="grid grid-cols-1 min-[390px]:grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-2.5 sm:gap-3.5">
             {boardCategories.map((cat) => {
               const catSlots = boardSlots.filter((s) => s.categoryId === cat.id);
               const remaining = catSlots.filter((s) => s.status === 'available').length;
@@ -1561,14 +1612,19 @@ export const GameStageView: React.FC<GameStageViewProps> = ({
               return (
                 <div
                   key={cat.id}
-                  className="surface-card rounded-2xl overflow-hidden border border-[#E6DFD1] shadow-sm flex flex-col text-right"
+                  className={`rounded-2xl overflow-hidden border shadow-sm flex flex-col text-right ${
+                    isTvBroadcastMode
+                      ? 'bg-[#0D1D35] border-[#C9A24D]/45'
+                      : 'surface-card border-[#E6DFD1]'
+                  }`}
                 >
-                  {/* Category Header Banner */}
-                  <div className="relative h-28 bg-[#0B192C] overflow-hidden">
+                  {/* Category Header Banner (aspect-video prevents CLS) */}
+                  <div className="relative aspect-video sm:aspect-[16/9] bg-[#0B192C] overflow-hidden shrink-0">
                     <img
                       src={imgSrc}
                       alt={cat.name}
                       loading="lazy"
+                      decoding="async"
                       referrerPolicy="no-referrer"
                       className="w-full h-full object-cover opacity-65"
                       onError={(e) => {
@@ -1576,27 +1632,27 @@ export const GameStageView: React.FC<GameStageViewProps> = ({
                       }}
                     />
                     <div className="absolute inset-0 bg-gradient-to-t from-[#0B192C] via-[#0B192C]/55 to-transparent" />
-                    <div className="absolute inset-0 p-3 flex flex-col justify-between">
+                    <div className="absolute inset-0 p-2.5 sm:p-3 flex flex-col justify-between">
                       <div className="flex items-center justify-between gap-1.5">
-                        <span className="w-7 h-7 rounded-lg bg-[#0B192C]/85 border border-[#C9A24D]/50 text-[#D9B768] flex items-center justify-center shrink-0">
+                        <span className="w-6 h-6 sm:w-7 sm:h-7 rounded-lg bg-[#0B192C]/85 border border-[#C9A24D]/50 text-[#D9B768] flex items-center justify-center shrink-0">
                           <BrandIcon name={cat.iconUrl} className="w-3.5 h-3.5" />
                         </span>
-                        <span className="px-2 py-0.5 rounded-md bg-[#0B192C]/85 border border-white/15 text-[#D9B768] text-[10px] font-mono font-bold tabular-nums">
+                        <span className="px-1.5 py-0.5 rounded-md bg-[#0B192C]/85 border border-white/15 text-[#F4D98E] text-[10px] font-mono font-bold tabular-nums">
                           {remaining} / {catSlots.length}
                         </span>
                       </div>
-                      <div>
-                        <h3 className="font-display font-extrabold text-sm sm:text-base text-white truncate">
+                      <div className="min-w-0">
+                        <h3 className="font-display font-extrabold text-xs sm:text-sm xl:text-base text-white truncate">
                           {cat.name}
                         </h3>
                         {pickerTeam ? (
-                          <div className="flex items-center gap-1.5 mt-0.5">
+                          <div className="flex items-center gap-1 mt-0.5 min-w-0">
                             <span
                               className="w-2 h-2 rounded-full shrink-0"
                               style={{ backgroundColor: pickerTeam.color || '#C9A24D' }}
                             />
                             <span className="text-[10px] font-bold text-slate-200 truncate">
-                              اختيار {pickerTeam.name}
+                              {pickerTeam.name}
                             </span>
                           </div>
                         ) : (
@@ -1609,9 +1665,13 @@ export const GameStageView: React.FC<GameStageViewProps> = ({
                   </div>
 
                   {/* 3 Split Dual Cards per Category (20 / 40 / 60 — each split into سؤال 1 | سؤال 2) */}
-                  <div className="p-3 space-y-2.5 flex-1 bg-[#FAF7F2]/60">
+                  <div
+                    className={`p-2 sm:p-2.5 space-y-2 flex-1 ${
+                      isTvBroadcastMode ? 'bg-[#091526]' : 'bg-[#FAF7F2]/60'
+                    }`}
+                  >
                     {catSlots.length === 0 ? (
-                      <p className="text-xs text-slate-400 py-8 text-center">لا توجد أسئلة معتمدة.</p>
+                      <p className="text-xs text-slate-400 py-6 text-center">لا توجد أسئلة معتمدة.</p>
                     ) : (
                       THREE_THIRTEEN_TIERS.map((tier) => {
                         const pairSlots = catSlots.filter((s) => s.tierPoints === tier).slice(0, 2);
@@ -1622,37 +1682,49 @@ export const GameStageView: React.FC<GameStageViewProps> = ({
                         return (
                           <div
                             key={tier}
-                            className={`rounded-xl border overflow-hidden transition-all ${
+                            className={`rounded-xl border overflow-hidden ${
                               bothClosed
-                                ? 'border-slate-200/80 bg-slate-100/60'
+                                ? isTvBroadcastMode
+                                  ? 'border-white/10 bg-white/5'
+                                  : 'border-slate-200/80 bg-slate-100/60'
                                 : isDoubleArmedForBoardTurn
-                                  ? 'border-[#C9A24D] bg-white shadow-[0_0_12px_rgba(201,162,77,0.22)]'
-                                  : 'border-[#E6DFD1] bg-white shadow-xs'
+                                  ? 'border-[#C9A24D] bg-white'
+                                  : isTvBroadcastMode
+                                    ? 'border-[#C9A24D]/40 bg-[#13253E]'
+                                    : 'border-[#E6DFD1] bg-white'
                             }`}
                           >
                             {/* Tier Split-Card Header */}
                             <div
-                              className={`px-2.5 py-1 flex items-center justify-between text-[11px] font-extrabold border-b ${
+                              className={`px-2 py-1 flex items-center justify-between text-[10px] sm:text-[11px] font-extrabold border-b ${
                                 bothClosed
-                                  ? 'bg-slate-200/70 border-slate-200 text-slate-500'
+                                  ? isTvBroadcastMode
+                                    ? 'bg-white/5 border-white/10 text-slate-500'
+                                    : 'bg-slate-200/70 border-slate-200 text-slate-500'
                                   : isDoubleArmedForBoardTurn
                                     ? 'bg-[#0B192C] border-[#C9A24D]/50 text-[#F4D98E]'
-                                    : 'bg-[#F3EFE6]/90 border-[#E6DFD1] text-[#0B192C]'
+                                    : isTvBroadcastMode
+                                      ? 'bg-[#07111E] border-[#C9A24D]/30 text-[#F4D98E]'
+                                      : 'bg-[#F3EFE6]/90 border-[#E6DFD1] text-[#0B192C]'
                               }`}
                             >
                               <span className="font-mono tabular-nums flex items-center gap-1">
                                 <span>{displayTierPts} نقطة</span>
                                 {isDoubleArmedForBoardTurn && !bothClosed && (
-                                  <span className="px-1 py-0.2 rounded bg-[#C9A24D] text-[#0B192C] text-[9px] font-extrabold">
+                                  <span className="px-1 rounded bg-[#C9A24D] text-[#0B192C] text-[9px] font-extrabold">
                                     2X
                                   </span>
                                 )}
                               </span>
-                              <span className="text-[10px] opacity-75">{tierLabels[tier]}</span>
+                              <span className="text-[10px] opacity-80">{tierLabels[tier]}</span>
                             </div>
 
-                            {/* Split Dual Halves: سؤال 1 | سؤال 2 */}
-                            <div className="grid grid-cols-2 divide-x divide-x-reverse divide-[#E6DFD1]">
+                            {/* Split Dual Halves: سؤال 1 | سؤال 2 (min-h-48px touch target) */}
+                            <div
+                              className={`grid grid-cols-2 divide-x divide-x-reverse ${
+                                isTvBroadcastMode ? 'divide-white/15' : 'divide-[#E6DFD1]'
+                              }`}
+                            >
                               {pairSlots.map((slot, halfIdx) => {
                                 const isAnswered = slot.status === 'answered';
                                 const isMissed = slot.status === 'missed';
@@ -1663,7 +1735,7 @@ export const GameStageView: React.FC<GameStageViewProps> = ({
                                   return (
                                     <div
                                       key={slot.slotKey}
-                                      className="py-2.5 px-1.5 text-center text-white flex flex-col items-center justify-center gap-0.5 select-none min-h-[62px]"
+                                      className="py-2 px-1 text-center text-white flex flex-col items-center justify-center gap-0.5 select-none min-h-[50px]"
                                       style={{
                                         backgroundColor: slot.wonByTeamColor || '#0F766E',
                                       }}
@@ -1680,7 +1752,11 @@ export const GameStageView: React.FC<GameStageViewProps> = ({
                                   return (
                                     <div
                                       key={slot.slotKey}
-                                      className="py-2.5 px-1.5 bg-slate-200/85 text-slate-500 text-center flex flex-col items-center justify-center gap-0.5 select-none min-h-[62px]"
+                                      className={`py-2 px-1 text-center flex flex-col items-center justify-center gap-0.5 select-none min-h-[50px] ${
+                                        isTvBroadcastMode
+                                          ? 'bg-slate-900/80 text-slate-500'
+                                          : 'bg-slate-200/85 text-slate-500'
+                                      }`}
                                     >
                                       <XCircle className="w-3.5 h-3.5 shrink-0 opacity-70" />
                                       <span className="text-[10px] font-bold">لم يُحل</span>
@@ -1693,16 +1769,29 @@ export const GameStageView: React.FC<GameStageViewProps> = ({
                                     key={slot.slotKey}
                                     type="button"
                                     disabled={isClosed}
-                                    onClick={() => {
-                                      playSound?.('click');
-                                      onSelectQuestion(slot.categoryId, slot.questionId);
-                                    }}
-                                    className="group py-2.5 px-1.5 bg-white hover:bg-[#0B192C] text-[#0B192C] hover:text-white text-center transition-colors cursor-pointer flex flex-col items-center justify-center gap-0.5 min-h-[62px]"
+                                    onClick={() => handleDebouncedSelectQuestion(slot.categoryId, slot.questionId)}
+                                    className={`group py-2 px-1 text-center gpu-interactive cursor-pointer flex flex-col items-center justify-center gap-0.5 min-h-[50px] ${
+                                      isTvBroadcastMode
+                                        ? 'bg-[#13253E] hover:bg-[#C9A24D] text-white hover:text-[#0B192C]'
+                                        : 'bg-white hover:bg-[#0B192C] text-[#0B192C] hover:text-white'
+                                    }`}
                                   >
-                                    <span className="font-mono font-extrabold text-base tabular-nums leading-none group-hover:text-[#F4D98E]">
+                                    <span
+                                      className={`font-mono font-extrabold fluid-card-points tabular-nums leading-none ${
+                                        isTvBroadcastMode
+                                          ? 'text-[#F4D98E] group-hover:text-[#0B192C]'
+                                          : 'group-hover:text-[#F4D98E]'
+                                      }`}
+                                    >
                                       {displayTierPts}
                                     </span>
-                                    <span className="text-[10px] font-bold text-slate-500 group-hover:text-slate-200">
+                                    <span
+                                      className={`text-[10px] font-bold ${
+                                        isTvBroadcastMode
+                                          ? 'text-slate-300 group-hover:text-[#0B192C]'
+                                          : 'text-slate-500 group-hover:text-slate-200'
+                                      }`}
+                                    >
                                       {halfLabel}
                                     </span>
                                   </button>

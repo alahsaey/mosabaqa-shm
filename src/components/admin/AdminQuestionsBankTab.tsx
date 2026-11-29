@@ -394,21 +394,25 @@ export const AdminQuestionsBankTab: React.FC<AdminQuestionsBankTabProps> = ({
 
       {/* Add/Edit Question Modal */}
       {editingModal && (
-        <div className="fixed inset-0 z-[9995] flex items-center justify-center p-4 bg-[#07111E]/75 backdrop-blur-sm overflow-y-auto">
+        <div className="fixed inset-0 z-[9995] flex items-center justify-center p-3 sm:p-6 bg-[#07111E]/80">
           <form
             onSubmit={handleSaveQuestion}
-            className="w-full max-w-2xl bg-white rounded-3xl border border-[#E6DFD1] shadow-2xl overflow-hidden my-8"
+            className="w-[94vw] max-w-2xl max-h-[90dvh] flex flex-col bg-white rounded-3xl border border-[#E6DFD1] shadow-2xl overflow-hidden"
           >
-            <div className="p-5 bg-[#0B192C] text-white flex items-center justify-between">
-              <h3 className="font-display font-extrabold text-lg">
+            <div className="p-4 sm:p-5 bg-[#0B192C] text-white flex items-center justify-between shrink-0">
+              <h3 className="font-display font-extrabold text-base sm:text-lg">
                 {editingModal.question.id ? 'تعديل السؤال وتوثيق المصدر' : 'إضافة سؤال موثق جديد'}
               </h3>
-              <button type="button" onClick={() => setEditingModal(null)} className="cursor-pointer">
+              <button
+                type="button"
+                onClick={() => setEditingModal(null)}
+                className="p-2 min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl bg-white/10 hover:bg-white/20 cursor-pointer"
+              >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <div className="p-6 space-y-4 max-h-[75vh] overflow-y-auto custom-scrollbar">
+            <div className="p-4 sm:p-6 space-y-4 flex-1 min-h-0 overflow-y-auto custom-scrollbar">
               {!editingModal.question.id && (
                 <div>
                   <label className="text-xs font-bold text-[#0B192C] block mb-1">القسم</label>
@@ -605,7 +609,7 @@ export const AdminQuestionsBankTab: React.FC<AdminQuestionsBankTabProps> = ({
               </div>
             </div>
 
-            <div className="p-5 bg-[#FAF7F2] border-t border-[#E6DFD1] flex justify-end gap-2">
+            <div className="p-4 sm:p-5 bg-[#FAF7F2] border-t border-[#E6DFD1] flex justify-end gap-2 shrink-0">
               <button
                 type="button"
                 onClick={() => setEditingModal(null)}
@@ -628,15 +632,19 @@ export const AdminQuestionsBankTab: React.FC<AdminQuestionsBankTabProps> = ({
 
       {/* Bulk Import Modal */}
       {bulkModalOpen && (
-        <div className="fixed inset-0 z-[9995] flex items-center justify-center p-4 bg-[#07111E]/75 backdrop-blur-sm">
-          <div className="w-full max-w-xl bg-white rounded-3xl border border-[#E6DFD1] shadow-2xl overflow-hidden">
-            <div className="p-5 bg-[#0B192C] text-white flex items-center justify-between">
-              <h3 className="font-display font-extrabold text-lg">استيراد أسئلة من نص موثق</h3>
-              <button type="button" onClick={() => setBulkModalOpen(false)} className="cursor-pointer">
+        <div className="fixed inset-0 z-[9995] flex items-center justify-center p-3 sm:p-6 bg-[#07111E]/80">
+          <div className="w-[94vw] max-w-xl max-h-[90dvh] flex flex-col bg-white rounded-3xl border border-[#E6DFD1] shadow-2xl overflow-hidden">
+            <div className="p-4 sm:p-5 bg-[#0B192C] text-white flex items-center justify-between shrink-0">
+              <h3 className="font-display font-extrabold text-base sm:text-lg">استيراد أسئلة من نص موثق</h3>
+              <button
+                type="button"
+                onClick={() => setBulkModalOpen(false)}
+                className="p-2 min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl bg-white/10 hover:bg-white/20 cursor-pointer"
+              >
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <div className="p-6 space-y-4">
+            <div className="p-4 sm:p-6 space-y-4 flex-1 min-h-0 overflow-y-auto custom-scrollbar">
               <select
                 value={bulkCatId}
                 onChange={(e) => setBulkCatId(e.target.value)}

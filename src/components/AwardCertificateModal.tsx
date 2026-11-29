@@ -256,39 +256,44 @@ export const AwardCertificateModal: React.FC<AwardCertificateModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-[10000] flex items-center justify-center p-4 bg-slate-950/85 backdrop-blur-2xl animate-in fade-in duration-300 overflow-y-auto">
+    <div
+      className="fixed inset-0 z-[10000] flex items-center justify-center p-3 sm:p-6 bg-slate-950/85"
+      dir="rtl"
+    >
       <motion.div 
-        initial={{ scale: 0.9, opacity: 0, y: 20 }}
-        animate={{ scale: 1, opacity: 1, y: 0 }}
-        exit={{ scale: 0.9, opacity: 0, y: 20 }}
-        className="relative w-full max-w-4xl bg-white rounded-3xl shadow-[0_35px_120px_rgba(0,0,0,0.5)] border-2 border-[#C9A24D] overflow-hidden my-6 flex flex-col"
+        initial={{ scale: 0.96, opacity: 0 }}
+        animate={{ scale: 1, opacity: 1 }}
+        exit={{ scale: 0.96, opacity: 0 }}
+        transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+        className="relative w-[95vw] max-w-4xl max-h-[92dvh] bg-white rounded-3xl shadow-2xl border-2 border-[#C9A24D] overflow-hidden flex flex-col"
       >
         {/* Top Control Bar */}
-        <div className="p-4 md:p-6 bg-[#0B192C] border-b border-[#C9A24D]/30 flex items-center justify-between text-white">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-2xl bg-[#C9A24D]/20 border border-[#C9A24D] text-[#D9B768] flex items-center justify-center">
+        <div className="p-4 sm:p-5 bg-[#0B192C] border-b border-[#C9A24D]/30 flex items-center justify-between gap-2 text-white shrink-0">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-2xl bg-[#C9A24D]/20 border border-[#C9A24D] text-[#D9B768] flex items-center justify-center shrink-0">
               <Award className="w-5 h-5" />
             </div>
-            <div>
-              <h3 className="text-base md:text-lg font-display font-black text-white">شهادة التكريم والبطولة الرسمية</h3>
-              <p className="text-[11px] text-slate-300 font-bold">جاهزة للتحميل كصورة عالية الدقة أو الطباعة</p>
+            <div className="min-w-0">
+              <h3 className="text-sm sm:text-lg font-display font-black text-white truncate">شهادة التكريم والبطولة الرسمية</h3>
+              <p className="text-[11px] text-slate-300 font-bold truncate">جاهزة للتحميل كصورة عالية الدقة أو الطباعة</p>
             </div>
           </div>
 
           <button 
             type="button"
             onClick={() => { playSound?.('click'); onClose(); }}
-            className="w-10 h-10 rounded-2xl bg-white/10 hover:bg-white/20 text-white flex items-center justify-center transition-colors cursor-pointer"
+            aria-label="إغلاق"
+            className="w-10 h-10 rounded-2xl bg-white/10 hover:bg-white/20 text-white flex items-center justify-center gpu-interactive cursor-pointer shrink-0"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
         {/* Certificate Visual Canvas Preview */}
-        <div className="p-4 md:p-8 bg-[#FAF7F2] flex items-center justify-center overflow-x-auto">
+        <div className="p-3 sm:p-6 bg-[#FAF7F2] flex items-center justify-center overflow-y-auto custom-scrollbar flex-1 min-h-0">
           <div 
             ref={certificateRef}
-            className="certificate-print-area relative w-full max-w-3xl aspect-[16/10] bg-gradient-to-br from-[#0B192C] via-[#13253E] to-[#07111E] rounded-3xl p-6 md:p-10 border-8 border-[#C9A24D] shadow-2xl text-center text-white flex flex-col justify-between overflow-hidden select-none"
+            className="certificate-print-area relative w-full max-w-3xl aspect-[16/10] bg-gradient-to-br from-[#0B192C] via-[#13253E] to-[#07111E] rounded-2xl sm:rounded-3xl p-4 sm:p-8 md:p-10 border-4 sm:border-8 border-[#C9A24D] shadow-xl text-center text-white flex flex-col justify-between overflow-hidden select-none"
             style={{
               boxShadow: '0 0 50px rgba(201, 162, 77, 0.2), inset 0 0 40px rgba(0,0,0,0.55)'
             }}

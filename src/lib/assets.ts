@@ -1,4 +1,3 @@
-import competitionEmblem from '../assets/images/competition_emblem_1794722234382.jpg';
 import heroStageBackdrop from '../assets/images/hero_stage_backdrop_1794722233899.jpg';
 import categoryReligious from '../assets/images/category_religious_1794722233999.jpg';
 import categoryScience from '../assets/images/category_science_1794722235813.jpg';
@@ -15,8 +14,10 @@ import catQuranRihal from '../assets/images/cat_quran_rihal_1795725197704.jpg';
 import catFiguresAstrolabe from '../assets/images/cat_figures_astrolabe_1795725198989.jpg';
 import catIslamicGeography from '../assets/images/cat_islamic_geography_1795725198872.jpg';
 
+export const DEFAULT_LOGO_PATH = '/logo.png';
+
 export const BRAND_ASSETS = {
-  emblem: competitionEmblem,
+  emblem: DEFAULT_LOGO_PATH,
   heroStage: heroStageBackdrop,
   // Legacy generic fallbacks retained for backward compatibility
   categoryReligious,

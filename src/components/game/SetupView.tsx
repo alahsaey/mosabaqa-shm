@@ -80,13 +80,13 @@ export const SetupView: React.FC<SetupViewProps> = ({
   };
 
   return (
-    <div className="max-w-5xl mx-auto space-y-8 pb-16">
+    <div className="max-w-5xl mx-auto space-y-6 sm:space-y-8 pb-12 sm:pb-16">
       {/* Header Strip */}
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div className="text-right">
+      <div className="flex flex-wrap items-center justify-between gap-3 sm:gap-4">
+        <div className="text-right min-w-0">
           <p className="text-xs font-bold text-[#9B7729]">الخطوة ١ من ٣ • إعداد الفرق</p>
-          <h1 className="font-display font-extrabold text-3xl text-[#0B192C] mt-1">تسمية الفرق وإضافة المشاركين</h1>
-          <p className="text-sm text-slate-600 mt-1">
+          <h1 className="font-display font-extrabold fluid-page-title text-[#0B192C] mt-1">تسمية الفرق وإضافة المشاركين</h1>
+          <p className="text-xs sm:text-sm text-slate-600 mt-1">
             أدخل أسماء الفريقين وأعضاء كل فريق لتظهر في لوحة الصدارة وشهادات التكريم
           </p>
         </div>
@@ -97,7 +97,7 @@ export const SetupView: React.FC<SetupViewProps> = ({
             playSound?.('click');
             onBack();
           }}
-          className="px-4 py-2.5 bg-white border border-[#E6DFD1] hover:bg-[#F3EFE6] text-[#0B192C] font-bold text-xs rounded-xl flex items-center gap-2 cursor-pointer"
+          className="min-h-[44px] px-4 py-2.5 bg-white border border-[#E6DFD1] hover:bg-[#F3EFE6] text-[#0B192C] font-bold text-xs rounded-xl flex items-center gap-2 cursor-pointer gpu-interactive"
         >
           <ArrowRight className="w-4 h-4" />
           <span>العودة للرئيسية</span>
@@ -285,11 +285,11 @@ export const SetupView: React.FC<SetupViewProps> = ({
         <button
           type="button"
           onClick={handleContinue}
-          className="px-8 py-4 bg-[#0B192C] hover:bg-[#13253E] text-white font-display font-extrabold text-base rounded-2xl shadow-lg flex items-center gap-3 cursor-pointer"
+          className="w-full sm:w-auto min-h-[52px] px-6 sm:px-8 py-3.5 bg-[#0B192C] hover:bg-[#13253E] text-white font-display font-extrabold text-sm sm:text-base rounded-2xl shadow-lg flex items-center justify-center gap-3 cursor-pointer gpu-interactive"
         >
-          <Check className="w-5 h-5 text-[#C9A24D]" />
+          <Check className="w-5 h-5 text-[#C9A24D] shrink-0" />
           <span>حفظ الفرق والانتقال لاختيار الأقسام</span>
-          <ArrowLeft className="w-5 h-5" />
+          <ArrowLeft className="w-5 h-5 shrink-0" />
         </button>
       </div>
     </div>

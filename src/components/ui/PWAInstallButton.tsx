@@ -58,14 +58,17 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
       )}
 
       {showIOSGuide && (
-        <div className="fixed inset-0 z-[9995] flex items-center justify-center p-4 bg-[#07111E]/75 backdrop-blur-sm text-right">
-          <div className="w-full max-w-sm bg-white rounded-3xl border border-[#E6DFD1] shadow-2xl overflow-hidden">
-            <div className="p-5 bg-[#0B192C] text-white flex items-center justify-between border-b border-[#C9A24D]/30">
+        <div
+          className="fixed inset-0 z-[9995] flex items-center justify-center p-3 sm:p-6 bg-[#07111E]/80 text-right"
+          dir="rtl"
+        >
+          <div className="w-[94vw] max-w-sm max-h-[90dvh] flex flex-col bg-white rounded-3xl border border-[#E6DFD1] shadow-2xl overflow-hidden">
+            <div className="p-4 sm:p-5 bg-[#0B192C] text-white flex items-center justify-between gap-2 border-b border-[#C9A24D]/30 shrink-0">
               <div className="flex items-center gap-3">
                 <img
                   src={resolvedIcon}
                   alt={competitionName}
-                  className="w-11 h-11 rounded-2xl object-cover border border-[#C9A24D]/60 bg-[#13253E]"
+                  className="w-11 h-11 rounded-2xl object-contain p-0.5 border border-[#C9A24D]/60 bg-[#0B192C]"
                   onError={(e) => {
                     e.currentTarget.src = BRAND_ASSETS.emblem;
                   }}

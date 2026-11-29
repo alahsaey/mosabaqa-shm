@@ -159,7 +159,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             <img
               src={isValidCustomLogoUrl(settings.logoUrl) ? settings.logoUrl! : BRAND_ASSETS.emblem}
               alt="شعار الإدارة"
-              className="w-10 h-10 rounded-xl object-cover border border-[#C9A24D]/60 shrink-0"
+              className="w-10 h-10 rounded-xl object-contain p-0.5 border border-[#C9A24D]/60 bg-[#0B192C] shrink-0"
               onError={(e) => {
                 e.currentTarget.src = BRAND_ASSETS.emblem;
               }}

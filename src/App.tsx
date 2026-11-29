@@ -100,6 +100,7 @@ export default function App() {
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [showPublicSettings, setShowPublicSettings] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [isTvBroadcastMode, setIsTvBroadcastMode] = useState(false);
 
   // Custom Username/Password + WebAuthn Auth State (in-memory session)
   const [authUser, setAuthUser] = useState<AuthSessionUser | null>(() => authService.getCurrentUser());
@@ -494,12 +495,30 @@ export default function App() {
     };
   }, [sessionId, contestantSessionId]);
 
-  // Fullscreen listener
+  // Fullscreen & TV Broadcast Mode sync
   useEffect(() => {
-    const onFs = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    const onFs = () => {
+      const active = Boolean(document.fullscreenElement);
+      setIsFullscreen(active);
+      if (!active) {
+        setIsTvBroadcastMode(false);
+      }
+    };
     document.addEventListener('fullscreenchange', onFs);
     return () => document.removeEventListener('fullscreenchange', onFs);
   }, []);
+
+  useEffect(() => {
+    const rootEl = document.documentElement;
+    if (isTvBroadcastMode) {
+      rootEl.classList.add('tv-broadcast-mode');
+    } else {
+      rootEl.classList.remove('tv-broadcast-mode');
+    }
+    return () => {
+      rootEl.classList.remove('tv-broadcast-mode');
+    };
+  }, [isTvBroadcastMode]);
 
   const toggleFullscreen = () => {
     if (!document.fullscreenElement) {
@@ -507,6 +526,21 @@ export default function App() {
     } else {
       document.exitFullscreen?.().catch(() => {});
     }
+  };
+
+  const toggleTvBroadcastMode = () => {
+    playSound('click');
+    setIsTvBroadcastMode((prev) => {
+      const next = !prev;
+      if (next) {
+        if (!document.fullscreenElement) {
+          document.documentElement.requestFullscreen?.().catch(() => {});
+        }
+      } else if (document.fullscreenElement) {
+        document.exitFullscreen?.().catch(() => {});
+      }
+      return next;
+    });
   };
 
   // Persist GameSession snapshot to Firestore
@@ -1433,7 +1467,7 @@ export default function App() {
             <img
               src={resolvedAppLogoUrl || BRAND_ASSETS.emblem}
               alt={competitionName}
-              className="w-16 h-16 rounded-2xl mx-auto border border-[#C9A24D]/60 object-cover"
+              className="w-16 h-16 rounded-2xl mx-auto border border-[#C9A24D]/60 bg-[#0B192C] object-contain p-1"
               onError={(e) => {
                 e.currentTarget.src = BRAND_ASSETS.emblem;
               }}
@@ -1608,7 +1642,12 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen bg-[#FAF7F2] text-[#0F172A] flex flex-col" dir="rtl">
+    <div
+      className={`min-h-[100dvh] w-full max-w-[100vw] overflow-x-clip flex flex-col transition-colors duration-200 ${
+        isTvBroadcastMode ? 'bg-[#07111E] text-white' : 'bg-[#FAF7F2] text-[#0F172A]'
+      }`}
+      dir="rtl"
+    >
       <SiteHeader
         competitionName={competitionName}
         logoUrl={resolvedAppLogoUrl}
@@ -1617,6 +1656,8 @@ export default function App() {
         onToggleSounds={() => setEnableSounds((s) => !s)}
         isFullscreen={isFullscreen}
         onToggleFullscreen={toggleFullscreen}
+        isTvBroadcastMode={isTvBroadcastMode}
+        onToggleTvBroadcastMode={toggleTvBroadcastMode}
         onGoHome={() => {
           playSound('click');
           handleNavigateHomePreservingSession();
@@ -1647,8 +1688,12 @@ export default function App() {
       />
 
       <main
-        className={`flex-1 w-full mx-auto px-4 sm:px-6 pt-8 ${
-          session.status === 'question' ? 'max-w-[1560px]' : 'max-w-7xl'
+        className={`flex-1 w-full mx-auto ${
+          session.status === 'question'
+            ? isTvBroadcastMode
+              ? 'max-w-[1920px] px-2.5 sm:px-5 pt-3 sm:pt-4'
+              : 'max-w-[1640px] px-3 sm:px-5 pt-4 sm:pt-6'
+            : 'max-w-7xl px-3 sm:px-6 pt-5 sm:pt-8'
         }`}
       >
         {session.status === 'welcome' && (
@@ -1766,6 +1811,8 @@ export default function App() {
             onJudgeQuestion={handleJudgeQuestion}
             onFinishCompetition={handleFinishCompetition}
             onReturnHome={handleNavigateHomePreservingSession}
+            isTvBroadcastMode={isTvBroadcastMode}
+            onToggleTvBroadcastMode={toggleTvBroadcastMode}
             playSound={playSound}
           />
         )}
@@ -1798,6 +1845,8 @@ export default function App() {
         onToggleVisualEffects={() => setEnableVisuals((v) => !v)}
         isFullscreen={isFullscreen}
         onToggleFullscreen={toggleFullscreen}
+        isTvBroadcastMode={isTvBroadcastMode}
+        onToggleTvBroadcastMode={toggleTvBroadcastMode}
         hasSavedSession={hasSavedActiveGame}
         onResetSavedSession={() => {
           localStorage.removeItem(ACTIVE_SESSION_STORAGE_KEY);

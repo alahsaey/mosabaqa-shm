@@ -125,44 +125,46 @@ export const AdminAuthModal: React.FC<AdminAuthModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-[10000] flex items-center justify-center p-4 bg-[#07111E]/85 backdrop-blur-md overflow-y-auto"
+      className="fixed inset-0 z-[10000] flex items-center justify-center p-3 sm:p-6 bg-[#07111E]/85"
       dir="rtl"
     >
       <motion.div
-        initial={{ scale: 0.95, opacity: 0, y: 16 }}
-        animate={{ scale: 1, opacity: 1, y: 0 }}
-        className="relative w-full max-w-md bg-white rounded-3xl shadow-2xl border border-[#E6DFD1] overflow-hidden flex flex-col my-8"
+        initial={{ scale: 0.96, opacity: 0 }}
+        animate={{ scale: 1, opacity: 1 }}
+        transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+        className="relative w-[94vw] max-w-md max-h-[90dvh] bg-white rounded-3xl shadow-2xl border border-[#E6DFD1] overflow-hidden flex flex-col"
       >
         {/* Header */}
-        <div className="p-6 bg-[#0B192C] text-[#FAF7F2] relative border-b border-[#C9A24D]/30">
+        <div className="p-4 sm:p-6 bg-[#0B192C] text-[#FAF7F2] relative border-b border-[#C9A24D]/30 shrink-0">
           <button
             type="button"
             onClick={() => {
               playSound?.('click');
               onClose();
             }}
-            className="absolute top-5 left-5 w-9 h-9 rounded-xl bg-white/10 hover:bg-white/20 text-white flex items-center justify-center transition-colors cursor-pointer"
+            className="absolute top-3.5 left-3.5 sm:top-5 sm:left-5 w-10 h-10 rounded-xl bg-white/10 hover:bg-white/20 text-white flex items-center justify-center gpu-interactive cursor-pointer"
             title="إغلاق"
+            aria-label="إغلاق نافذة تسجيل الدخول"
           >
             <X className="w-5 h-5" />
           </button>
 
-          <div className="flex items-center gap-3.5">
-            <div className="w-13 h-13 rounded-2xl bg-[#13253E] border border-[#C9A24D]/50 flex items-center justify-center text-[#C9A24D] shrink-0">
-              <ShieldCheck className="w-7 h-7" />
+          <div className="flex items-center gap-3 pl-11">
+            <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-2xl bg-[#13253E] border border-[#C9A24D]/50 flex items-center justify-center text-[#C9A24D] shrink-0">
+              <ShieldCheck className="w-6 h-6 sm:w-7 sm:h-7" />
             </div>
-            <div className="text-right">
-              <span className="text-[11px] font-bold text-[#D9B768]">بوابة الإدارة والصلاحيات</span>
-              <h3 className="text-xl font-extrabold text-white mt-0.5">تسجيل دخول المشرفين</h3>
-              <p className="text-xs text-slate-300 mt-0.5">
+            <div className="text-right min-w-0">
+              <span className="text-[11px] font-bold text-[#D9B768] block">بوابة الإدارة والصلاحيات</span>
+              <h3 className="text-lg sm:text-xl font-extrabold text-white mt-0.5 truncate">تسجيل دخول المشرفين</h3>
+              <p className="text-[11px] sm:text-xs text-slate-300 mt-0.5 leading-snug">
                 الدخول مخصص للحسابات المعتمدة من إدارة المسابقة فقط
               </p>
             </div>
           </div>
         </div>
 
-        {/* Form Body */}
-        <div className="p-6 space-y-5">
+        {/* Scrollable Form Body (keeps submit button reachable when mobile keyboard opens) */}
+        <div className="p-4 sm:p-6 space-y-4 overflow-y-auto custom-scrollbar flex-1 min-h-0">
           {biometricSuccessName ? (
             <div className="py-8 flex flex-col items-center text-center space-y-3">
               <div className="w-16 h-16 rounded-2xl bg-emerald-50 border border-emerald-200 flex items-center justify-center text-emerald-700">

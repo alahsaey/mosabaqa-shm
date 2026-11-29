@@ -257,21 +257,25 @@ export const AdminSourcesTab: React.FC<AdminSourcesTabProps> = ({ sources, categ
 
       {/* Add / Edit Source Modal */}
       {editing && (
-        <div className="fixed inset-0 z-[9995] flex items-center justify-center p-4 bg-[#07111E]/75 backdrop-blur-sm overflow-y-auto">
+        <div className="fixed inset-0 z-[9995] flex items-center justify-center p-3 sm:p-6 bg-[#07111E]/80">
           <form
             onSubmit={handleSave}
-            className="w-full max-w-2xl bg-white rounded-3xl border border-[#E6DFD1] shadow-2xl overflow-hidden my-8"
+            className="w-[94vw] max-w-2xl max-h-[90dvh] flex flex-col bg-white rounded-3xl border border-[#E6DFD1] shadow-2xl overflow-hidden"
           >
-            <div className="p-5 bg-[#0B192C] text-white flex items-center justify-between">
-              <h3 className="font-display font-extrabold text-lg">
+            <div className="p-4 sm:p-5 bg-[#0B192C] text-white flex items-center justify-between shrink-0">
+              <h3 className="font-display font-extrabold text-base sm:text-lg">
                 {editing.id ? 'تعديل المصدر المعتمد' : 'إضافة مصدر شيعي موثوق'}
               </h3>
-              <button type="button" onClick={() => setEditing(null)} className="cursor-pointer">
+              <button
+                type="button"
+                onClick={() => setEditing(null)}
+                className="p-2 min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl bg-white/10 hover:bg-white/20 cursor-pointer"
+              >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <div className="p-6 space-y-4 max-h-[75vh] overflow-y-auto custom-scrollbar">
+            <div className="p-4 sm:p-6 space-y-4 flex-1 min-h-0 overflow-y-auto custom-scrollbar">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="text-xs font-bold text-[#0B192C] block mb-1">اسم المصدر / الكتاب</label>

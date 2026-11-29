@@ -109,7 +109,7 @@ export const ResultsView: React.FC<ResultsViewProps> = ({
                 </div>
               </div>
 
-              <div className="grid grid-cols-4 gap-2.5 text-center">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-center">
                 <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200">
                   <CheckCircle2 className="w-4 h-4 text-emerald-700 mx-auto mb-1" />
                   <div className="text-lg font-extrabold text-emerald-900 tabular-nums">{correct}</div>
@@ -144,7 +144,7 @@ export const ResultsView: React.FC<ResultsViewProps> = ({
             playSound?.('intro');
             onNewGame();
           }}
-          className="px-7 py-3.5 bg-[#0B192C] hover:bg-[#13253E] text-[#D9B768] font-display font-extrabold text-sm rounded-xl flex items-center gap-2 cursor-pointer shadow-lg"
+          className="w-full sm:w-auto min-h-[48px] px-6 sm:px-7 py-3.5 bg-[#0B192C] hover:bg-[#13253E] text-[#D9B768] font-display font-extrabold text-sm rounded-xl flex items-center justify-center gap-2 cursor-pointer shadow-lg gpu-interactive"
         >
           <RotateCcw className="w-4 h-4" />
           <span>بدء مسابقة جديدة بأسئلة جديدة</span>
@@ -157,7 +157,7 @@ export const ResultsView: React.FC<ResultsViewProps> = ({
               playSound?.('click');
               onReplaySameTeams();
             }}
-            className="px-6 py-3.5 bg-[#C9A24D] hover:bg-[#D9B768] text-[#0B192C] font-display font-extrabold text-sm rounded-xl flex items-center gap-2 cursor-pointer"
+            className="w-full sm:w-auto min-h-[48px] px-6 py-3.5 bg-[#C9A24D] hover:bg-[#D9B768] text-[#0B192C] font-display font-extrabold text-sm rounded-xl flex items-center justify-center gap-2 cursor-pointer gpu-interactive"
           >
             <RotateCcw className="w-4 h-4" />
             <span>جولة جديدة بنفس الفريقين (أسئلة جديدة)</span>
@@ -170,7 +170,7 @@ export const ResultsView: React.FC<ResultsViewProps> = ({
             playSound?.('click');
             onGoHome();
           }}
-          className="px-6 py-3.5 bg-white border border-[#E6DFD1] hover:bg-[#F3EFE6] text-[#0B192C] font-bold text-sm rounded-xl flex items-center gap-2 cursor-pointer"
+          className="w-full sm:w-auto min-h-[48px] px-6 py-3.5 bg-white border border-[#E6DFD1] hover:bg-[#F3EFE6] text-[#0B192C] font-bold text-sm rounded-xl flex items-center justify-center gap-2 cursor-pointer gpu-interactive"
         >
           <Home className="w-4 h-4 text-[#9B7729]" />
           <span>العودة للواجهة الرئيسية</span>

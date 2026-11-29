@@ -615,26 +615,26 @@ export const AdminCategoriesTab: React.FC<AdminCategoriesTabProps> = ({
 
       {/* Category Edit / Add Modal */}
       {editingCat && (
-        <div className="fixed inset-0 z-[9995] flex items-center justify-center p-4 bg-[#07111E]/75 backdrop-blur-sm overflow-y-auto">
+        <div className="fixed inset-0 z-[9995] flex items-center justify-center p-3 sm:p-6 bg-[#07111E]/80">
           <form
             onSubmit={handleSaveCategory}
-            className="w-full max-w-2xl bg-white rounded-3xl border border-[#E6DFD1] shadow-2xl overflow-hidden my-8"
+            className="w-[94vw] max-w-2xl max-h-[90dvh] flex flex-col bg-white rounded-3xl border border-[#E6DFD1] shadow-2xl overflow-hidden"
           >
-            <div className="p-5 bg-[#0B192C] text-white flex items-center justify-between">
-              <h3 className="font-display font-extrabold text-lg">
+            <div className="p-4 sm:p-5 bg-[#0B192C] text-white flex items-center justify-between shrink-0">
+              <h3 className="font-display font-extrabold text-base sm:text-lg">
                 {editingCat.id ? 'تعديل القسم الثقافي وغلافه' : 'إضافة قسم ثقافي جديد'}
               </h3>
               <button
                 type="button"
                 onClick={closeModal}
                 disabled={saving || imageBusy}
-                className="p-2 rounded-xl bg-white/10 hover:bg-white/20 disabled:opacity-40 cursor-pointer"
+                className="p-2 min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl bg-white/10 hover:bg-white/20 disabled:opacity-40 cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="p-6 space-y-5 max-h-[75vh] overflow-y-auto custom-scrollbar">
+            <div className="p-4 sm:p-6 space-y-5 flex-1 min-h-0 overflow-y-auto custom-scrollbar">
               {/* Name & Group */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>

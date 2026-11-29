@@ -285,15 +285,19 @@ export const AdminReviewQueueTab: React.FC<AdminReviewQueueTabProps> = ({
 
       {/* Quick Inline Edit Modal */}
       {editingItem && (
-        <div className="fixed inset-0 z-[9995] flex items-center justify-center p-4 bg-[#07111E]/75 backdrop-blur-sm">
-          <div className="w-full max-w-lg bg-white rounded-3xl border border-[#E6DFD1] shadow-2xl overflow-hidden">
-            <div className="p-5 bg-[#0B192C] text-white flex items-center justify-between">
+        <div className="fixed inset-0 z-[9995] flex items-center justify-center p-3 sm:p-6 bg-[#07111E]/80">
+          <div className="w-[94vw] max-w-lg max-h-[90dvh] flex flex-col bg-white rounded-3xl border border-[#E6DFD1] shadow-2xl overflow-hidden">
+            <div className="p-4 sm:p-5 bg-[#0B192C] text-white flex items-center justify-between shrink-0">
               <h3 className="font-display font-bold text-base">تعديل وتدقيق السؤال</h3>
-              <button type="button" onClick={() => setEditingItem(null)} className="cursor-pointer">
+              <button
+                type="button"
+                onClick={() => setEditingItem(null)}
+                className="p-2 min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl bg-white/10 hover:bg-white/20 cursor-pointer"
+              >
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <div className="p-6 space-y-3">
+            <div className="p-4 sm:p-6 space-y-3 flex-1 min-h-0 overflow-y-auto custom-scrollbar">
               <label className="text-xs font-bold text-[#0B192C] block">نص السؤال</label>
               <textarea
                 rows={3}

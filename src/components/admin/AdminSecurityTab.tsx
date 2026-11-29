@@ -569,12 +569,12 @@ export const AdminSecurityTab: React.FC<AdminSecurityTabProps> = ({ currentUser,
 
       {/* Change Password Modal */}
       {passwordTarget && (
-        <div className="fixed inset-0 z-[9998] flex items-center justify-center p-4 bg-[#07111E]/75 backdrop-blur-sm">
+        <div className="fixed inset-0 z-[9998] flex items-center justify-center p-3 sm:p-6 bg-[#07111E]/80">
           <form
             onSubmit={handleSavePasswordChange}
-            className="w-full max-w-md bg-white rounded-3xl border border-[#E6DFD1] shadow-2xl overflow-hidden"
+            className="w-[94vw] max-w-md max-h-[90dvh] flex flex-col bg-white rounded-3xl border border-[#E6DFD1] shadow-2xl overflow-hidden"
           >
-            <div className="p-5 bg-[#0B192C] text-white flex items-center justify-between">
+            <div className="p-4 sm:p-5 bg-[#0B192C] text-white flex items-center justify-between shrink-0">
               <div>
                 <h4 className="font-display font-extrabold text-base">تغيير كلمة المرور</h4>
                 <p className="text-[11px] text-[#D9B768] font-mono mt-0.5">
@@ -584,13 +584,13 @@ export const AdminSecurityTab: React.FC<AdminSecurityTabProps> = ({ currentUser,
               <button
                 type="button"
                 onClick={() => setPasswordTarget(null)}
-                className="p-2 rounded-xl bg-white/10 hover:bg-white/20 cursor-pointer"
+                className="p-2 min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl bg-white/10 hover:bg-white/20 cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="p-5 space-y-4">
+            <div className="p-4 sm:p-5 space-y-4 overflow-y-auto flex-1 min-h-0 custom-scrollbar">
               <div>
                 <label className="block text-xs font-bold text-[#0B192C] mb-1.5">
                   كلمة المرور الجديدة (6 أحرف على الأقل)
@@ -617,7 +617,7 @@ export const AdminSecurityTab: React.FC<AdminSecurityTabProps> = ({ currentUser,
               </div>
             </div>
 
-            <div className="p-4 bg-[#FAF7F2] border-t border-[#E6DFD1] flex justify-end gap-2">
+            <div className="p-4 bg-[#FAF7F2] border-t border-[#E6DFD1] flex justify-end gap-2 shrink-0">
               <button
                 type="button"
                 onClick={() => setPasswordTarget(null)}
@@ -639,8 +639,8 @@ export const AdminSecurityTab: React.FC<AdminSecurityTabProps> = ({ currentUser,
 
       {/* Confirm Delete User Modal */}
       {confirmDeleteUser && (
-        <div className="fixed inset-0 z-[9998] flex items-center justify-center p-4 bg-[#07111E]/75 backdrop-blur-sm">
-          <div className="w-full max-w-sm bg-white rounded-3xl border border-[#E6DFD1] shadow-2xl overflow-hidden p-6 space-y-4 text-right">
+        <div className="fixed inset-0 z-[9998] flex items-center justify-center p-3 sm:p-6 bg-[#07111E]/80">
+          <div className="w-[94vw] max-w-sm max-h-[90dvh] overflow-y-auto bg-white rounded-3xl border border-[#E6DFD1] shadow-2xl p-5 sm:p-6 space-y-4 text-right">
             <h4 className="font-display font-extrabold text-base text-[#0B192C]">تأكيد حذف المستخدم</h4>
             <p className="text-xs text-slate-600 leading-relaxed">
               هل أنت متأكد من حذف حساب <strong>{confirmDeleteUser.fullName}</strong> (

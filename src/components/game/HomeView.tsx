@@ -1,5 +1,4 @@
 import React from 'react';
-import { motion } from 'framer-motion';
 import {
   Play,
   RotateCcw,
@@ -65,50 +64,52 @@ export const HomeView: React.FC<HomeViewProps> = ({
       : BRAND_ASSETS.emblem;
 
   return (
-    <div className="space-y-12 pb-16">
+    <div className="space-y-8 sm:space-y-12 pb-12 sm:pb-16">
       {/* Hero Broadcast Stage Section */}
-      <section className="relative overflow-hidden rounded-3xl bg-[#0B192C] text-[#FAF7F2] border border-[#C9A24D]/35 shadow-xl">
+      <section className="relative overflow-hidden rounded-2xl sm:rounded-3xl bg-[#0B192C] text-[#FAF7F2] border border-[#C9A24D]/35 shadow-xl">
         <div
           className="absolute inset-0 opacity-25 bg-cover bg-center pointer-events-none"
           style={{ backgroundImage: `url(${BRAND_ASSETS.heroStage})` }}
         />
         <div className="absolute inset-0 bg-gradient-to-l from-[#0B192C] via-[#0B192C]/92 to-[#0B192C]/75 pointer-events-none" />
 
-        <div className="relative z-10 px-6 py-10 sm:px-10 sm:py-14 lg:px-14 lg:py-16 grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
-          <div className="lg:col-span-8 space-y-6 text-right">
-            <div className="flex items-center gap-4">
+        <div className="relative z-10 px-4 py-7 sm:px-10 sm:py-12 lg:px-14 lg:py-14 grid grid-cols-1 lg:grid-cols-12 gap-6 sm:gap-8 items-center">
+          <div className="lg:col-span-8 space-y-5 text-right min-w-0">
+            <div className="flex items-center gap-3.5 sm:gap-4 min-w-0">
               <img
                 src={resolvedLogo}
                 alt={competitionName}
+                width={128}
+                height={128}
                 decoding="async"
                 loading="eager"
-                className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl object-cover border-2 border-[#C9A24D]/70 shadow-lg bg-[#13253E]"
+                className="w-20 h-20 sm:w-28 sm:h-28 md:w-32 md:h-32 rounded-2xl object-contain p-1.5 border-2 border-[#C9A24D]/70 shadow-lg bg-[#0B192C] shrink-0"
                 onError={(e) => {
                   e.currentTarget.src = BRAND_ASSETS.emblem;
                 }}
               />
-              <div>
+              <div className="min-w-0">
                 <p className="text-xs sm:text-sm font-bold text-[#D9B768] tracking-wide">
                   المنصة الثقافية التلفزيونية التفاعلية
                 </p>
-                <h1 className="font-display font-black text-3xl sm:text-5xl text-white leading-tight mt-1">
+                <h1 className="font-display font-black fluid-hero-title text-white mt-1">
                   {competitionName}
                 </h1>
               </div>
             </div>
 
-            <p className="text-base sm:text-lg text-[#FAF7F2]/85 max-w-2xl leading-relaxed font-medium">
+            <p className="text-sm sm:text-lg text-[#FAF7F2]/85 max-w-2xl leading-relaxed font-medium">
               {competitionSlogan}
             </p>
 
-            {/* Primary Actions */}
-            <div className="flex flex-wrap items-center gap-3 pt-2">
+            {/* Primary Actions (min 48px touch height) */}
+            <div className="flex flex-wrap items-center gap-2.5 sm:gap-3 pt-1">
               <button
                 type="button"
                 onClick={onStartNewGame}
-                className="px-7 py-4 bg-[#C9A24D] hover:bg-[#D9B768] text-[#0B192C] font-display font-extrabold text-base sm:text-lg rounded-2xl shadow-lg transition-colors flex items-center gap-2.5 cursor-pointer"
+                className="w-full sm:w-auto min-h-[48px] px-6 sm:px-7 py-3.5 bg-[#C9A24D] hover:bg-[#D9B768] text-[#0B192C] font-display font-extrabold text-base sm:text-lg rounded-2xl shadow-lg gpu-interactive flex items-center justify-center gap-2.5 cursor-pointer"
               >
-                <Play className="w-5 h-5 fill-current" />
+                <Play className="w-5 h-5 fill-current shrink-0" />
                 <span>بدء مسابقة جديدة</span>
               </button>
 
@@ -116,9 +117,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 <button
                   type="button"
                   onClick={onResumeGame}
-                  className="px-6 py-4 bg-[#13253E] hover:bg-[#1D3554] text-[#FAF7F2] border border-[#C9A24D]/45 font-bold text-sm sm:text-base rounded-2xl transition-colors flex items-center gap-2 cursor-pointer"
+                  className="w-full sm:w-auto min-h-[48px] px-5 sm:px-6 py-3.5 bg-[#13253E] hover:bg-[#1D3554] text-[#FAF7F2] border border-[#C9A24D]/45 font-bold text-sm sm:text-base rounded-2xl gpu-interactive flex items-center justify-center gap-2 cursor-pointer"
                 >
-                  <RotateCcw className="w-4 h-4 text-[#C9A24D]" />
+                  <RotateCcw className="w-4 h-4 text-[#C9A24D] shrink-0" />
                   <span>استئناف المسابقة الحالية</span>
                 </button>
               )}
@@ -126,9 +127,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
               <button
                 type="button"
                 onClick={onOpenSettings}
-                className="px-5 py-4 bg-white/10 hover:bg-white/15 text-white border border-white/15 font-semibold text-sm rounded-2xl transition-colors flex items-center gap-2 cursor-pointer"
+                className="w-full sm:w-auto min-h-[48px] px-5 py-3.5 bg-white/10 hover:bg-white/15 text-white border border-white/15 font-semibold text-sm rounded-2xl gpu-interactive flex items-center justify-center gap-2 cursor-pointer"
               >
-                <Settings className="w-4 h-4 text-[#C9A24D]" />
+                <Settings className="w-4 h-4 text-[#C9A24D] shrink-0" />
                 <span>خيارات المسابقة</span>
               </button>
             </div>
@@ -152,7 +153,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
               </span>
             </div>
 
-            <div className="grid grid-cols-2 gap-3 text-right">
+            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-2 gap-3 text-right">
               <div className="p-3 rounded-xl bg-[#0B192C]/70 border border-white/10">
                 <div className="text-2xl font-extrabold text-white tabular-nums">{activeCategories.length}</div>
                 <div className="text-xs text-slate-300 mt-0.5">الأقسام النشطة</div>
@@ -257,26 +258,24 @@ export const HomeView: React.FC<HomeViewProps> = ({
             <p className="font-bold">لا توجد أقسام نشطة حالياً. يمكن للمشرف إضافة وتفعيل الأقسام من لوحة التحكم.</p>
           </div>
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
-            {activeCategories.map((cat, idx) => {
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-5">
+            {activeCategories.map((cat) => {
               const approvedCount = (cat.questions || []).filter(
                 (q) => !q.reviewStatus || q.reviewStatus === 'approved'
               ).length;
               const imgSrc = resolveCategoryImage(cat);
 
               return (
-                <motion.div
+                <div
                   key={cat.id}
-                  initial={{ opacity: 0, y: 12 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ delay: Math.min(idx * 0.04, 0.25) }}
-                  className="surface-card rounded-2xl overflow-hidden flex flex-col hover:border-[#C9A24D] transition-colors"
+                  className="surface-card rounded-2xl overflow-hidden flex flex-col hover:border-[#C9A24D] gpu-interactive"
                 >
-                  <div className="relative h-36 bg-[#0B192C] overflow-hidden">
+                  <div className="relative aspect-video w-full bg-[#0B192C] overflow-hidden">
                     <img
                       src={imgSrc}
                       alt={cat.name}
                       loading="lazy"
+                      decoding="async"
                       referrerPolicy="no-referrer"
                       className="w-full h-full object-cover opacity-85"
                       onError={(e) => {
@@ -292,7 +291,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
                   <div className="p-4 flex-1 flex flex-col justify-between space-y-3 text-right">
                     <div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
                         <span className="w-7 h-7 rounded-lg bg-[#F3EFE6] text-[#0B192C] flex items-center justify-center shrink-0">
                           <BrandIcon name={cat.iconUrl} className="w-4 h-4" />
                         </span>
@@ -311,7 +310,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                       </span>
                     </div>
                   </div>
-                </motion.div>
+                </div>
               );
             })}
           </div>

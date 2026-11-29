@@ -31,6 +31,23 @@
   --theme-bg: var(--app-bg, #FAF7F2);
 }
 
+:root {
+  --tv-scale: 1;
+  --tv-contrast-bg: #0B192C;
+  --tv-contrast-surface: #13253E;
+  --tv-contrast-border: rgba(201, 162, 77, 0.42);
+  --tv-contrast-gold: #D9B768;
+}
+
+/* TV Broadcast Mode (+25% typographic scale + elevated broadcast contrast for 65"+ TVs & Projectors) */
+html.tv-broadcast-mode {
+  --tv-scale: 1.25;
+  --tv-contrast-bg: #050C18;
+  --tv-contrast-surface: #0D1D35;
+  --tv-contrast-border: rgba(244, 217, 142, 0.78);
+  --tv-contrast-gold: #F4D98E;
+}
+
 @utility font-display {
   font-family: var(--font-display);
 }
@@ -58,10 +75,10 @@
 }
 
 @utility surface-navy {
-  background-color: #0B192C;
+  background-color: var(--tv-contrast-bg, #0B192C);
   color: #FAF7F2;
-  border: 1px solid rgba(201, 162, 77, 0.28);
-  box-shadow: 0 12px 32px rgba(7, 17, 30, 0.16);
+  border: 1px solid var(--tv-contrast-border, rgba(201, 162, 77, 0.28));
+  box-shadow: 0 10px 26px rgba(7, 17, 30, 0.16);
 }
 
 @utility gold-text {
@@ -72,27 +89,111 @@
   display: inline-block;
 }
 
+/* Fluid Typography Scales (Smoothly adapts from 360px phones to 65"+ 4K TVs) */
+@utility fluid-hero-title {
+  font-size: clamp(1.5rem, 3.6vw, 3.15rem);
+  line-height: 1.2;
+  text-wrap: balance;
+}
+
+@utility fluid-page-title {
+  font-size: clamp(1.25rem, 2.3vw, 2rem);
+  line-height: 1.3;
+  text-wrap: balance;
+}
+
+@utility fluid-question-text {
+  font-size: calc(clamp(1.2rem, 2.5vw, 2.5rem) * var(--tv-scale, 1));
+  line-height: 1.55;
+  text-wrap: balance;
+}
+
+@utility fluid-answer-text {
+  font-size: calc(clamp(1.15rem, 2.1vw, 2.1rem) * var(--tv-scale, 1));
+  line-height: 1.4;
+}
+
+@utility fluid-option-text {
+  font-size: calc(clamp(0.95rem, 1.45vw, 1.38rem) * var(--tv-scale, 1));
+  line-height: 1.45;
+}
+
+@utility fluid-score-num {
+  font-size: calc(clamp(1.45rem, 2.2vw, 2.35rem) * var(--tv-scale, 1));
+  line-height: 1.1;
+}
+
+@utility fluid-card-points {
+  font-size: calc(clamp(0.95rem, 1.35vw, 1.35rem) * var(--tv-scale, 1));
+  line-height: 1.1;
+}
+
+/* 60fps Hardware-Accelerated Interactive Controls (Compositor-only transforms) */
+@utility gpu-interactive {
+  transition: transform 160ms cubic-bezier(0.16, 1, 0.3, 1),
+    opacity 160ms ease,
+    background-color 160ms ease,
+    border-color 160ms ease,
+    color 160ms ease;
+  will-change: transform;
+
+  &:active:not(:disabled) {
+    transform: scale(0.98);
+  }
+}
+
 @layer base {
+  *, *::before, *::after {
+    box-sizing: border-box;
+  }
+
   html {
     direction: rtl;
     scroll-behavior: smooth;
+    max-width: 100vw;
+    overflow-x: hidden;
+    overflow-x: clip;
+    -webkit-text-size-adjust: 100%;
+  }
+
+  body, #root {
+    max-width: 100vw;
+    overflow-x: hidden;
+    overflow-x: clip;
+    box-sizing: border-box;
   }
 
   body {
     background-color: var(--theme-bg, #FAF7F2);
     color: #0F172A;
-    min-height: 100vh;
+    min-height: 100dvh;
     font-family: "IBM Plex Sans Arabic", "Tajawal", sans-serif;
-    overflow-x: hidden;
     -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    touch-action: manipulation;
   }
 
   h1, h2, h3, h4 {
     font-family: "Tajawal", "IBM Plex Sans Arabic", sans-serif;
   }
 
+  /* High-contrast TV broadcast stage refinement */
+  html.tv-broadcast-mode body {
+    background-color: #07111E;
+    color: #FFFFFF;
+  }
+
+  html.tv-broadcast-mode .tv-stage-panel {
+    background-color: #050C18;
+    border-color: #F4D98E;
+  }
+
+  html.tv-broadcast-mode .tv-option-card {
+    border-width: 2px;
+  }
+
   body::-webkit-scrollbar {
-    width: 10px;
+    width: 8px;
   }
   body::-webkit-scrollbar-track {
     background: #F3EFE6;
@@ -163,4 +264,3 @@
     print-color-adjust: exact !important;
   }
 }
-

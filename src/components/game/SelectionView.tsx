@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useRef } from 'react';
 import {
   ArrowRight,
   ArrowLeft,
@@ -113,6 +113,7 @@ export const SelectionView: React.FC<SelectionViewProps> = ({
   const [searchTerm, setSearchTerm] = useState('');
   const [selectionError, setSelectionError] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
+  const lastPickTapRef = useRef<number>(0);
 
   // Map categoryId -> owning team
   const ownerByCategoryId = useMemo(() => {
@@ -183,7 +184,9 @@ export const SelectionView: React.FC<SelectionViewProps> = ({
   }, [draftPicks, activeCategories]);
 
   const handlePickCategory = (catId: string) => {
-    if (starting) return;
+    const now = Date.now();
+    if (starting || now - lastPickTapRef.current < 220) return;
+    lastPickTapRef.current = now;
     setSelectionError(null);
 
     const existingOwner = ownerByCategoryId[catId];
@@ -286,17 +289,17 @@ export const SelectionView: React.FC<SelectionViewProps> = ({
   );
 
   return (
-    <div className="max-w-7xl mx-auto space-y-6 pb-16">
+    <div className="max-w-7xl mx-auto space-y-5 sm:space-y-6 pb-12 sm:pb-16">
       {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div className="text-right">
+      <div className="flex flex-wrap items-center justify-between gap-3 sm:gap-4">
+        <div className="text-right min-w-0">
           <p className="text-xs font-bold text-[#9B7729]">
             الخطوة ٢ من ٣ • نظام الدرافت المتناوب لاختيار الأقسام ({picksPerTeam} + {picksPerTeam})
           </p>
-          <h1 className="font-display font-extrabold text-2xl sm:text-3xl text-[#0B192C] mt-1">
+          <h1 className="font-display font-extrabold fluid-page-title text-[#0B192C] mt-1">
             اختيار {totalRequiredCategories} أقسام بدون تكرار ({draftPicks.length} / {totalRequiredCategories})
           </h1>
-          <p className="text-sm text-slate-600 mt-1">
+          <p className="text-xs sm:text-sm text-slate-600 mt-1">
             يختار كل فريق <strong>{picksPerTeam} أقسام</strong> بالتناوب ويُقفل كل قسم فور حجزه، لتتشكل لوحة من{' '}
             <strong>{totalRequiredCategories} أقسام × 6 أسئلة = {totalRequiredCategories * 6} سؤالاً</strong>{' '}
             دون تكرار من بنك المعلومات.
@@ -308,7 +311,7 @@ export const SelectionView: React.FC<SelectionViewProps> = ({
             type="button"
             onClick={handleSmartAutoDraft}
             disabled={starting || activeCategories.length === 0}
-            className="px-4 py-2.5 bg-[#0B192C] hover:bg-[#13253E] text-[#D9B768] font-bold text-xs rounded-xl flex items-center gap-2 cursor-pointer shadow-sm"
+            className="min-h-[44px] px-4 py-2.5 bg-[#0B192C] hover:bg-[#13253E] text-[#D9B768] font-bold text-xs rounded-xl flex items-center gap-2 cursor-pointer shadow-sm gpu-interactive"
           >
             <Shuffle className="w-4 h-4" />
             <span>درافت تلقائي ({totalRequiredCategories} أقسام)</span>
@@ -368,19 +371,16 @@ export const SelectionView: React.FC<SelectionViewProps> = ({
               </div>
             </div>
           ) : activeDraftTeam ? (
-            <div className="flex items-center gap-3.5">
+            <div className="flex items-center gap-3.5 min-w-0">
               <div
-                className="w-12 h-12 rounded-2xl text-white font-display font-extrabold text-xl flex items-center justify-center shrink-0 ring-2 ring-[#C9A24D] shadow-[0_0_20px_rgba(201,162,77,0.45)]"
+                className="w-11 h-11 sm:w-12 sm:h-12 rounded-2xl text-white font-display font-extrabold text-xl flex items-center justify-center shrink-0 ring-2 ring-[#C9A24D]"
                 style={{ backgroundColor: activeDraftTeam.color || '#0F766E' }}
               >
                 {activeDraftTeam.name.charAt(0)}
               </div>
-              <div>
-                <div className="flex items-center gap-2">
-                  <span className="inline-block w-2.5 h-2.5 rounded-full bg-[#C9A24D] animate-pulse" />
-                  <span className="text-xs font-bold text-[#D9B768]">الدور الحالي في الدرافت المتناوب</span>
-                </div>
-                <div className="font-display font-extrabold text-lg sm:text-2xl text-white mt-0.5">
+              <div className="min-w-0">
+                <span className="text-xs font-bold text-[#D9B768] block">الدور الحالي في الدرافت المتناوب</span>
+                <div className="font-display font-extrabold text-base sm:text-2xl text-white mt-0.5 leading-snug">
                   دور <span className="text-[#D9B768]">{activeDraftTeam.name}</span> لاختيار القسم (
                   {activeDraftTeamPickNumber} من {picksPerTeam})
                 </div>
@@ -399,7 +399,7 @@ export const SelectionView: React.FC<SelectionViewProps> = ({
         </div>
 
         {/* Team Draft Buckets (3 slots per team) */}
-        <div className={`grid grid-cols-1 ${teams.length >= 2 ? 'md:grid-cols-2' : ''} gap-4`}>
+        <div className={`grid grid-cols-1 ${teams.length >= 2 ? 'md:grid-cols-2' : ''} gap-3.5 sm:gap-4`}>
           {teams.map((team, tIdx) => {
             const teamPicks = picksByTeamId[team.id] || [];
             const isPickingNow = activeDraftTeam?.id === team.id;
@@ -409,9 +409,9 @@ export const SelectionView: React.FC<SelectionViewProps> = ({
             return (
               <div
                 key={team.id}
-                className={`rounded-2xl p-4 border transition-all space-y-3 ${
+                className={`rounded-2xl p-3.5 sm:p-4 border transition-colors duration-150 space-y-3 ${
                   isPickingNow
-                    ? 'bg-[#13253E] border-[#C9A24D] ring-2 ring-[#C9A24D]/45 shadow-[0_0_24px_rgba(201,162,77,0.22)]'
+                    ? 'bg-[#13253E] border-[#C9A24D] ring-2 ring-[#C9A24D]/60'
                     : teamDone
                       ? 'bg-white/8 border-emerald-400/40'
                       : 'bg-white/5 border-white/15'
@@ -551,7 +551,7 @@ export const SelectionView: React.FC<SelectionViewProps> = ({
           <p className="font-bold">لا توجد أقسام مطابقة أو تحتوي على أسئلة معتمدة.</p>
         </div>
       ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
           {filteredCategories.map((cat) => {
             const stats = getCategoryFreshStats(cat, consumedMap);
             const ownerTeam = ownerByCategoryId[cat.id];
@@ -569,21 +569,22 @@ export const SelectionView: React.FC<SelectionViewProps> = ({
                 disabled={isDisabled}
                 aria-disabled={isDisabled}
                 onClick={() => handlePickCategory(cat.id)}
-                className={`group rounded-2xl border overflow-hidden text-right transition-all flex flex-col relative ${
+                className={`group rounded-2xl border overflow-hidden text-right gpu-interactive flex flex-col relative ${
                   isLocked
-                    ? 'bg-[#0B192C]/95 text-white border-[#C9A24D]/70 shadow-md cursor-not-allowed'
+                    ? 'bg-[#0B192C]/95 text-white border-[#C9A24D]/70 cursor-not-allowed'
                     : isDraftComplete
                       ? 'bg-white/60 border-[#E6DFD1] opacity-55 cursor-not-allowed'
-                      : 'bg-white border-[#E6DFD1] hover:border-[#C9A24D] hover:shadow-md cursor-pointer'
+                      : 'bg-white border-[#E6DFD1] hover:border-[#C9A24D] cursor-pointer'
                 }`}
               >
-                <div className="relative h-32 w-full bg-[#0B192C] overflow-hidden">
+                <div className="relative aspect-video w-full bg-[#0B192C] overflow-hidden">
                   <img
                     src={imgSrc}
                     alt={cat.name}
                     loading="lazy"
+                    decoding="async"
                     referrerPolicy="no-referrer"
-                    className={`w-full h-full object-cover transition-transform duration-300 ${
+                    className={`w-full h-full object-cover transition-transform duration-200 ${
                       isLocked
                         ? 'opacity-45 grayscale-[30%]'
                         : 'opacity-80 group-hover:scale-105'
@@ -671,8 +672,8 @@ export const SelectionView: React.FC<SelectionViewProps> = ({
       )}
 
       {/* Bottom Launch Bar (Locked until all 6 categories are drafted) */}
-      <div className="surface-card rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row items-center justify-between gap-4 sticky bottom-3 z-20 shadow-lg border-[#C9A24D]/40">
-        <div className="flex items-center gap-2.5 text-xs font-bold text-right">
+      <div className="surface-card rounded-2xl p-3.5 sm:p-5 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 sm:gap-4 sticky bottom-2 sm:bottom-3 z-20 shadow-lg border-[#C9A24D]/40">
+        <div className="flex items-center gap-2.5 text-xs font-bold text-right min-w-0">
           {isDraftComplete ? (
             <>
               <CheckCircle2 className="w-5 h-5 text-emerald-700 shrink-0" />
@@ -697,15 +698,15 @@ export const SelectionView: React.FC<SelectionViewProps> = ({
           type="button"
           disabled={!isDraftComplete || starting}
           onClick={handleStartRound}
-          className="px-8 py-3.5 bg-[#0B192C] hover:bg-[#13253E] disabled:opacity-40 disabled:cursor-not-allowed text-white font-display font-extrabold text-sm rounded-xl flex items-center gap-2.5 cursor-pointer whitespace-nowrap shadow-lg"
+          className="w-full sm:w-auto min-h-[48px] px-6 sm:px-8 py-3 bg-[#0B192C] hover:bg-[#13253E] disabled:opacity-40 disabled:cursor-not-allowed text-white font-display font-extrabold text-sm rounded-xl flex items-center justify-center gap-2.5 cursor-pointer whitespace-nowrap shadow-lg gpu-interactive"
         >
-          <Sparkles className="w-4 h-4 text-[#C9A24D]" />
+          <Sparkles className="w-4 h-4 text-[#C9A24D] shrink-0" />
           <span>
             {starting
               ? 'جاري سحب الـ 36 سؤالاً...'
               : `ابدأ المسابقة (${totalBoardQuestionsEstimate || totalRequiredCategories * 6} سؤالاً)`}
           </span>
-          <ArrowLeft className="w-4 h-4" />
+          <ArrowLeft className="w-4 h-4 shrink-0" />
         </button>
       </div>
     </div>

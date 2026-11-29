@@ -320,7 +320,7 @@ export default function StatisticsDashboard({ onBack, isAdmin, currentUserId, pl
               <img 
                 src={logoUrl || BRAND_ASSETS.emblem} 
                 alt="شعار المسابقة" 
-                className="h-full w-full object-cover"
+                className="h-full w-full object-contain p-1"
                 onError={(e) => {
                   e.currentTarget.src = BRAND_ASSETS.emblem;
                 }}
@@ -816,7 +816,7 @@ export default function StatisticsDashboard({ onBack, isAdmin, currentUserId, pl
                           content={({ active, payload, label }) => {
                             if (active && payload && payload.length) {
                               return (
-                                <div className="bg-white/95 backdrop-blur-xl p-4 rounded-[24px] shadow-2xl border border-slate-100 min-w-[140px]">
+                                <div className="bg-white p-3.5 rounded-2xl shadow-xl border border-slate-200 min-w-[140px]">
                                   <p className="text-xs font-black text-slate-400 mb-1 uppercase tracking-widest leading-none">اسم القسم</p>
                                   <p className="text-sm font-black text-slate-800 mb-2 truncate">{label}</p>
                                   <div className="flex items-center justify-between border-t border-slate-50 pt-2">

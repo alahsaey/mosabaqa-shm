@@ -5,7 +5,7 @@ import {
   Volume1,
   VolumeX,
   Sparkles,
-  Maximize2,
+  Tv,
   Minimize2,
   RotateCcw,
   ShieldCheck,
@@ -36,6 +36,8 @@ interface PublicSettingsModalProps {
   onToggleVisualEffects: () => void;
   isFullscreen: boolean;
   onToggleFullscreen: () => void;
+  isTvBroadcastMode?: boolean;
+  onToggleTvBroadcastMode?: () => void;
   hasSavedSession: boolean;
   onResetSavedSession: () => void;
   onOpenAdmin: () => void;
@@ -59,6 +61,8 @@ export const PublicSettingsModal: React.FC<PublicSettingsModalProps> = ({
   onToggleVisualEffects,
   isFullscreen,
   onToggleFullscreen,
+  isTvBroadcastMode = false,
+  onToggleTvBroadcastMode,
   hasSavedSession,
   onResetSavedSession,
   onOpenAdmin,
@@ -83,23 +87,27 @@ export const PublicSettingsModal: React.FC<PublicSettingsModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-[9990] flex items-center justify-center p-4 bg-[#07111E]/75 backdrop-blur-sm">
-      <div className="w-full max-w-lg max-h-[90vh] flex flex-col bg-white rounded-3xl border border-[#E6DFD1] shadow-2xl overflow-hidden text-right">
-        <div className="p-5 bg-[#0B192C] text-white flex items-center justify-between border-b border-[#C9A24D]/30 shrink-0">
-          <div>
-            <span className="text-[11px] font-bold text-[#D9B768]">تخصيص تجربة العرض والصوتيات</span>
-            <h3 className="font-display font-extrabold text-lg">إعدادات المشغل والجلسة</h3>
+    <div
+      className="fixed inset-0 z-[9990] flex items-center justify-center p-3 sm:p-6 bg-[#07111E]/80"
+      dir="rtl"
+    >
+      <div className="w-[94vw] max-w-lg max-h-[90dvh] flex flex-col bg-white rounded-3xl border border-[#E6DFD1] shadow-2xl overflow-hidden text-right">
+        <div className="p-4 sm:p-5 bg-[#0B192C] text-white flex items-center justify-between gap-2 border-b border-[#C9A24D]/30 shrink-0">
+          <div className="min-w-0">
+            <span className="text-[11px] font-bold text-[#D9B768] block">تخصيص تجربة العرض والصوتيات</span>
+            <h3 className="font-display font-extrabold text-base sm:text-lg truncate">إعدادات المشغل والجلسة</h3>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="w-9 h-9 rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center cursor-pointer"
+            aria-label="إغلاق"
+            className="w-10 h-10 rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center cursor-pointer shrink-0 gpu-interactive"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="p-5 sm:p-6 space-y-4 overflow-y-auto">
+        <div className="p-4 sm:p-6 space-y-4 overflow-y-auto custom-scrollbar flex-1 min-h-0">
           {/* Master Sound Toggle + Per-Category Volume Mixer */}
           <div className="rounded-2xl bg-[#FAF7F2] border border-[#E6DFD1] overflow-hidden">
             <div className="p-4 flex items-center justify-between gap-3">
@@ -239,24 +247,28 @@ export const PublicSettingsModal: React.FC<PublicSettingsModalProps> = ({
             </button>
           </div>
 
-          <div className="p-4 rounded-2xl bg-[#FAF7F2] border border-[#E6DFD1] flex items-center justify-between">
-            <div className="flex items-center gap-3">
-              {isFullscreen ? (
-                <Minimize2 className="w-5 h-5 text-[#0B192C]" />
+          <div className="p-4 rounded-2xl bg-[#FAF7F2] border border-[#E6DFD1] flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              {isTvBroadcastMode || isFullscreen ? (
+                <Minimize2 className="w-5 h-5 text-[#0F766E] shrink-0" />
               ) : (
-                <Maximize2 className="w-5 h-5 text-[#0B192C]" />
+                <Tv className="w-5 h-5 text-[#0B192C] shrink-0" />
               )}
-              <div>
-                <div className="font-bold text-sm text-[#0B192C]">وضع العرض التلفزيوني</div>
-                <div className="text-xs text-slate-500">توقيت السؤال: 60 ث للفريق الأول • 30 ث للفريق الثاني</div>
+              <div className="min-w-0">
+                <div className="font-bold text-sm text-[#0B192C]">وضع العرض التلفزيوني (+65 بوصة)</div>
+                <div className="text-xs text-slate-500">ملء الشاشة مع تكبير الخط +25% ورفع التباين للبث</div>
               </div>
             </div>
             <button
               type="button"
-              onClick={onToggleFullscreen}
-              className="px-3.5 py-1.5 rounded-xl text-xs font-bold bg-white border border-[#E6DFD1] hover:bg-[#F3EFE6] text-[#0B192C] cursor-pointer"
+              onClick={onToggleTvBroadcastMode || onToggleFullscreen}
+              className={`px-3.5 py-2 min-h-[40px] rounded-xl text-xs font-bold cursor-pointer shrink-0 gpu-interactive ${
+                isTvBroadcastMode || isFullscreen
+                  ? 'bg-[#C9A24D] text-[#0B192C]'
+                  : 'bg-[#0B192C] text-[#D9B768] hover:bg-[#13253E]'
+              }`}
             >
-              {isFullscreen ? 'إنهاء التكبير' : 'ملء الشاشة'}
+              {isTvBroadcastMode || isFullscreen ? 'إنهاء البث' : 'تفعيل وضع التلفاز'}
             </button>
           </div>
 

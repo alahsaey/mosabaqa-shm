@@ -13,7 +13,7 @@ export default defineConfig(() => {
         registerType: 'autoUpdate',
         manifestFilename: 'manifest.json',
         injectRegister: false,
-        includeAssets: ['pwa-192x192.png', 'apple-touch-icon.png'],
+        includeAssets: ['logo.png', 'favicon.ico', 'icon-192.png', 'apple-touch-icon.png'],
         manifest: {
           id: '/',
           name: 'مسابقة ابوالفواطم',
@@ -29,13 +29,13 @@ export default defineConfig(() => {
           lang: 'ar',
           icons: [
             {
-              src: '/pwa-192x192.png',
+              src: '/icon-192.png',
               sizes: '192x192',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: '/pwa-512x512.png',
+              src: '/icon-512.png',
               sizes: '512x512',
               type: 'image/png',
               purpose: 'any',
@@ -64,7 +64,7 @@ export default defineConfig(() => {
               handler: 'NetworkOnly',
             },
             {
-              urlPattern: /\/(manifest\.json|pwa-(192x192|512x512|maskable-512x512)\.png|apple-touch-icon\.png)(\?.*)?$/i,
+              urlPattern: /\/(logo\.png|manifest\.json|icon-(192|512)\.png|pwa-(192x192|512x512|maskable-512x512)\.png|apple-touch-icon\.png|favicon\.ico)(\?.*)?$/i,
               handler: 'NetworkFirst',
               options: {
                 cacheName: 'pwa-branding-fresh',

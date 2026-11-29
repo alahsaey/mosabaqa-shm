@@ -3002,8 +3002,44 @@ ${compactTimedTranscript}`;
 
   if (process.env.NODE_ENV !== "production" || !hasBuild) {
     try {
+      const hmrDisabled = process.env.DISABLE_HMR === "true";
+      if (hmrDisabled) {
+        app.get("/@vite/client", (_req, res) => {
+          res.type("application/javascript").send(
+            `const sheetsMap = new Map();\n` +
+              `export function updateStyle(id, content) {\n` +
+              `  if (typeof document === 'undefined') return;\n` +
+              `  let style = sheetsMap.get(id);\n` +
+              `  if (!style) {\n` +
+              `    style = document.createElement('style');\n` +
+              `    style.setAttribute('type', 'text/css');\n` +
+              `    style.setAttribute('data-vite-dev-id', id);\n` +
+              `    style.textContent = content;\n` +
+              `    document.head.appendChild(style);\n` +
+              `    sheetsMap.set(id, style);\n` +
+              `  } else {\n` +
+              `    style.textContent = content;\n` +
+              `  }\n` +
+              `}\n` +
+              `export function removeStyle(id) {\n` +
+              `  const style = sheetsMap.get(id);\n` +
+              `  if (style) {\n` +
+              `    if (style.parentNode) style.parentNode.removeChild(style);\n` +
+              `    sheetsMap.delete(id);\n` +
+              `  }\n` +
+              `}\n` +
+              `export function createHotContext() {\n` +
+              `  return { accept(){}, acceptExports(){}, dispose(){}, prune(){}, invalidate(){}, decline(){}, on(){}, off(){}, send(){}, data:{} };\n` +
+              `}\n` +
+              `export function injectQuery(u) { return u; }\n`
+          );
+        });
+      }
       const vite = await createViteServer({
-        server: { middlewareMode: true },
+        server: {
+          middlewareMode: true,
+          hmr: hmrDisabled ? false : { server },
+        },
         appType: "spa",
       });
       app.use(vite.middlewares);

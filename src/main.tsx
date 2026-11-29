@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { registerSW } from 'virtual:pwa-register';
 import App from './App.tsx';
 import './index.css';
+import { bootstrapDynamicManifestFromCache } from './utils/dynamicManifest';
 
 const CHUNK_RECOVERY_KEY = 'abf_chunk_recovery_once_v1';
 
@@ -248,6 +249,9 @@ class ErrorBoundary extends Component<Props, State> {
     return this.props.children;
   }
 }
+
+// Inject cached Dynamic Blob Manifest immediately (non-blocking) before beforeinstallprompt
+bootstrapDynamicManifestFromCache();
 
 // Mount React immediately (non-blocking)
 createRoot(document.getElementById('root')!).render(
