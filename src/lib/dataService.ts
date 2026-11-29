@@ -215,6 +215,7 @@ export interface DBGameSession {
 
 export interface DBAppSettings {
   logoUrl?: string;
+  logo192Url?: string;
   logoUpdatedAt?: number;
   adminImageUrl?: string;
   competitionName?: string;

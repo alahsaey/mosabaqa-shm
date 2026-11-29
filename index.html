@@ -42,7 +42,6 @@
         }
       }
     </script>
-    <link rel="manifest" href="/manifest.json" id="dynamic-manifest-link" />
     <meta name="theme-color" content="#0B192C" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -60,10 +59,10 @@
   </head>
   <body>
     <div id="root">
-      <div style="height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; background-color: #FAF7F2; font-family: 'IBM Plex Sans Arabic', sans-serif;">
-        <div style="width: 52px; height: 52px; border: 4px solid #E6DFD1; border-top: 4px solid #0B192C; border-radius: 50%; animation: spin 0.9s linear infinite;"></div>
-        <style>@keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }</style>
-        <p style="margin-top: 18px; font-weight: 700; color: #0B192C; direction: rtl;">جاري تهيئة منصة مسابقة ابوالفواطم...</p>
+      <div style="min-height: 100dvh; display: flex; flex-direction: column; align-items: center; justify-content: center; background-color: #FAF7F2; font-family: 'IBM Plex Sans Arabic', system-ui, sans-serif; padding: 24px;">
+        <div style="width: 44px; height: 44px; border: 3px solid #E6DFD1; border-top-color: #0B192C; border-radius: 50%; animation: abfSpin 0.8s linear infinite;"></div>
+        <style>@keyframes abfSpin { to { transform: rotate(360deg); } }</style>
+        <p style="margin-top: 14px; font-weight: 700; font-size: 14px; color: #0B192C; direction: rtl;">مسابقة ابوالفواطم...</p>
       </div>
     </div>
     <script type="module" src="/src/main.tsx"></script>

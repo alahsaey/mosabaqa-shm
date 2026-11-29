@@ -1,7 +1,92 @@
-import {StrictMode, Component, ErrorInfo, ReactNode} from 'react';
-import {createRoot} from 'react-dom/client';
+import { StrictMode, Component, ErrorInfo, ReactNode } from 'react';
+import { createRoot } from 'react-dom/client';
+import { registerSW } from 'virtual:pwa-register';
 import App from './App.tsx';
 import './index.css';
+
+const CHUNK_RECOVERY_KEY = 'abf_chunk_recovery_once_v1';
+
+async function clearStaleCachesAndUnregisterSW(): Promise<void> {
+  try {
+    if ('caches' in window) {
+      const keys = await caches.keys();
+      await Promise.all(keys.map((k) => caches.delete(k)));
+    }
+  } catch {}
+  try {
+    if ('serviceWorker' in navigator) {
+      const regs = await navigator.serviceWorker.getRegistrations();
+      await Promise.all(regs.map((r) => r.unregister()));
+    }
+  } catch {}
+}
+
+function isChunkLoadFailure(input: unknown): boolean {
+  const msg =
+    typeof input === 'string'
+      ? input
+      : input && typeof input === 'object' && 'message' in input
+        ? String((input as { message?: unknown }).message || '')
+        : String(input || '');
+  const name =
+    input && typeof input === 'object' && 'name' in input
+      ? String((input as { name?: unknown }).name || '')
+      : '';
+
+  return (
+    name === 'ChunkLoadError' ||
+    /ChunkLoadError|Loading chunk \d+ failed|Failed to fetch dynamically imported module|Importing a module script failed|error loading dynamically imported module/i.test(
+      msg
+    )
+  );
+}
+
+/**
+ * One-shot Auto-Recovery when a new deployment invalidates cached JS chunks (ChunkLoadError).
+ * Runs at most ONCE per session to prevent any reload loops.
+ */
+function triggerOneShotChunkRecovery(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (sessionStorage.getItem(CHUNK_RECOVERY_KEY) === '1') {
+      return;
+    }
+    sessionStorage.setItem(CHUNK_RECOVERY_KEY, '1');
+  } catch {
+    return;
+  }
+
+  clearStaleCachesAndUnregisterSW().finally(() => {
+    window.location.reload();
+  });
+}
+
+if (typeof window !== 'undefined') {
+  // Vite native preload error event for dynamic import failures
+  window.addEventListener('vite:preloadError', (event) => {
+    event.preventDefault();
+    triggerOneShotChunkRecovery();
+  });
+
+  window.addEventListener('error', (event) => {
+    if (isChunkLoadFailure(event.error || event.message)) {
+      triggerOneShotChunkRecovery();
+    }
+  });
+
+  window.addEventListener('unhandledrejection', (event) => {
+    if (isChunkLoadFailure(event.reason)) {
+      triggerOneShotChunkRecovery();
+    }
+  });
+
+  // Clear one-shot guard after a healthy 15-second run so future deploys can auto-recover
+  window.setTimeout(() => {
+    try {
+      sessionStorage.removeItem(CHUNK_RECOVERY_KEY);
+    } catch {}
+  }, 15_000);
+}
 
 interface Props {
   children: ReactNode;
@@ -22,7 +107,7 @@ class ErrorBoundary extends Component<Props, State> {
 
   public state: State = {
     hasError: false,
-    error: null
+    error: null,
   };
 
   public static getDerivedStateFromError(error: Error): State {
@@ -30,114 +115,129 @@ class ErrorBoundary extends Component<Props, State> {
   }
 
   public componentDidCatch(error: Error, errorInfo: ErrorInfo) {
-    console.error("Uncaught error:", error, errorInfo);
+    console.error('Uncaught error:', error, errorInfo);
+    if (isChunkLoadFailure(error)) {
+      triggerOneShotChunkRecovery();
+    }
   }
 
-  public handleReset = () => {
+  public handleReset = async () => {
     try {
       localStorage.clear();
       sessionStorage.clear();
+      await clearStaleCachesAndUnregisterSW();
       window.location.reload();
     } catch (e) {
       console.error(e);
+      window.location.reload();
     }
   };
 
   public render() {
     if (this.state.hasError) {
       return (
-        <div dir="rtl" style={{
-          minHeight: '100vh',
-          display: 'flex',
-          flexDirection: 'column',
-          alignItems: 'center',
-          justifyContent: 'center',
-          backgroundColor: '#f8fafc',
-          color: '#1e293b',
-          fontFamily: 'sans-serif',
-          padding: '24px',
-          boxSizing: 'border-box'
-        }}>
-          <div style={{
-            maxWidth: '600px',
-            width: '100%',
-            backgroundColor: '#ffffff',
-            borderRadius: '24px',
-            padding: '32px',
-            boxShadow: '0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -4px rgba(0, 0, 0, 0.1)',
-            border: '1px solid #e2e8f0',
-            textAlign: 'center'
-          }}>
-            <div style={{
-              fontSize: '64px',
-              marginBottom: '16px'
-            }}>⚠️</div>
-            <h1 style={{
-              fontSize: '24px',
-              fontWeight: 900,
-              color: '#0f172a',
-              marginBottom: '12px',
-              letterSpacing: '-0.025em'
-            }}>حدث خطأ غير متوقع في التطبيق</h1>
-            <p style={{
-              color: '#64748b',
-              fontSize: '15px',
-              lineHeight: '1.6',
-              marginBottom: '24px'
-            }}>
-              نعتذر عن هذا الخلل. قد يكون السبب تعارض في البيانات المحلية المخزنة سابقاً أو تعذر الاتصال ببعض الخوادم الخارجية.
+        <div
+          dir="rtl"
+          style={{
+            minHeight: '100vh',
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            justifyContent: 'center',
+            backgroundColor: '#FAF7F2',
+            color: '#0B192C',
+            fontFamily: 'sans-serif',
+            padding: '24px',
+            boxSizing: 'border-box',
+          }}
+        >
+          <div
+            style={{
+              maxWidth: '560px',
+              width: '100%',
+              backgroundColor: '#ffffff',
+              borderRadius: '24px',
+              padding: '32px',
+              boxShadow: '0 10px 25px -5px rgba(11, 25, 44, 0.1)',
+              border: '1px solid #E6DFD1',
+              textAlign: 'center',
+            }}
+          >
+            <h1
+              style={{
+                fontSize: '22px',
+                fontWeight: 900,
+                color: '#0B192C',
+                marginBottom: '10px',
+              }}
+            >
+              حدث خطأ غير متوقع في التطبيق
+            </h1>
+            <p
+              style={{
+                color: '#475569',
+                fontSize: '14px',
+                lineHeight: '1.7',
+                marginBottom: '20px',
+              }}
+            >
+              قد يكون السبب تحديثاً جديداً في ملفات التطبيق أو تعارضاً في الذاكرة المؤقتة على الجهاز. اضغط إعادة التحميل أو مسح الكاش للتعافي فوراً.
             </p>
-            <div style={{
-              backgroundColor: '#f1f5f9',
-              borderRadius: '16px',
-              padding: '16px',
-              textAlign: 'left',
-              direction: 'ltr',
-              overflow: 'auto',
-              maxHeight: '150px',
-              fontSize: '13px',
-              fontFamily: 'monospace',
-              color: '#334155',
-              border: '1px solid #e2e8f0',
-              marginBottom: '24px'
-            }}>
+            <div
+              style={{
+                backgroundColor: '#FAF7F2',
+                borderRadius: '14px',
+                padding: '12px',
+                textAlign: 'left',
+                direction: 'ltr',
+                overflow: 'auto',
+                maxHeight: '120px',
+                fontSize: '12px',
+                fontFamily: 'monospace',
+                color: '#334155',
+                border: '1px solid #E6DFD1',
+                marginBottom: '20px',
+              }}
+            >
               {this.state.error?.toString()}
             </div>
-            <div style={{
-              display: 'flex',
-              gap: '12px',
-              justifyContent: 'center',
-              flexWrap: 'wrap'
-            }}>
-              <button 
+            <div
+              style={{
+                display: 'flex',
+                gap: '10px',
+                justifyContent: 'center',
+                flexWrap: 'wrap',
+              }}
+            >
+              <button
                 onClick={() => window.location.reload()}
                 style={{
-                  padding: '12px 24px',
-                  backgroundColor: '#0f172a',
+                  padding: '11px 22px',
+                  backgroundColor: '#0B192C',
                   color: '#ffffff',
                   border: 'none',
                   borderRadius: '12px',
                   fontWeight: 'bold',
                   cursor: 'pointer',
-                  fontSize: '14px'
+                  fontSize: '13px',
                 }}
               >
                 إعادة تحميل الصفحة
               </button>
-              <button 
+              <button
                 onClick={this.handleReset}
                 style={{
-                  padding: '12px 24px',
-                  backgroundColor: '#ef4444',
+                  padding: '11px 22px',
+                  backgroundColor: '#991B1B',
                   color: '#ffffff',
                   border: 'none',
                   borderRadius: '12px',
                   fontWeight: 'bold',
                   cursor: 'pointer',
-                  fontSize: '14px'
+                  fontSize: '13px',
                 }}
               >
-                مسح البيانات المحلية وإعادة تشغيل التطبيق
+                مسح الكاش وإعادة التشغيل
               </button>
             </div>
           </div>
@@ -149,22 +249,55 @@ class ErrorBoundary extends Component<Props, State> {
   }
 }
 
+// Mount React immediately (non-blocking)
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <ErrorBoundary>
       <App />
     </ErrorBoundary>
-  </StrictMode>,
+  </StrictMode>
 );
 
-if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
-  window.addEventListener('load', () => {
-    navigator.serviceWorker
-      .register('/sw.js', { scope: '/', updateViaCache: 'none' })
-      .then((reg) => {
-        reg.update().catch(() => {});
-      })
-      .catch(() => {});
+// Non-blocking Service Worker registration & silent auto-update after initial paint
+function initServiceWorkerNonBlocking(): void {
+  if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return;
+
+  let lastUpdateCheckMs = Date.now();
+
+  const updateSW = registerSW({
+    immediate: true,
+    onRegisteredSW(_swUrl, registration) {
+      if (!registration) return;
+
+      // Silent background update check every 30 minutes
+      window.setInterval(() => {
+        registration.update().catch(() => {});
+      }, 30 * 60 * 1000);
+
+      // Check for new version when returning to the mobile PWA from background (throttled 5 min)
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible' && Date.now() - lastUpdateCheckMs > 5 * 60 * 1000) {
+          lastUpdateCheckMs = Date.now();
+          registration.update().catch(() => {});
+        }
+      });
+    },
+    onNeedRefresh() {
+      // Auto-activate the updated SW smoothly without blocking the user
+      updateSW(true).catch(() => {});
+    },
+    onRegisterError() {
+      // Never block or crash the app if SW registration fails (e.g., private browsing)
+    },
   });
 }
 
+if (typeof window !== 'undefined') {
+  if (document.readyState === 'complete') {
+    window.setTimeout(initServiceWorkerNonBlocking, 0);
+  } else {
+    window.addEventListener('load', () => {
+      window.setTimeout(initServiceWorkerNonBlocking, 0);
+    }, { once: true });
+  }
+}

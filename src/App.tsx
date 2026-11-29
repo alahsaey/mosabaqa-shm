@@ -48,6 +48,7 @@ import {
 import {
   appendLogoCacheBuster,
   isValidCustomLogoUrl,
+  readCachedBranding,
   syncDynamicPwaBranding,
 } from './services/pwaBrandingService';
 import SiteHeader from './components/ui/SiteHeader';
@@ -110,7 +111,8 @@ export default function App() {
   const [categories, setCategories] = useState<Category[]>(INITIAL_CATEGORIES);
   const [groups, setGroups] = useState<DBGroup[]>([]);
   const [sources, setSources] = useState<ApprovedSource[]>([]);
-  const [appSettings, setAppSettings] = useState<DBAppSettings>({});
+  // Instant local-cached branding on Frame 0 (non-blocking), silently refreshed when Firestore arrives
+  const [appSettings, setAppSettings] = useState<DBAppSettings>(() => readCachedBranding());
   const [completedSessionsCount, setCompletedSessionsCount] = useState(0);
   const [consumedMap, setConsumedMap] = useState<ConsumedMap>(() =>
     questionHistoryService.getConsumedMapSync()
@@ -196,15 +198,22 @@ export default function App() {
     return appendLogoCacheBuster(appSettings.logoUrl!, appSettings.logoUpdatedAt);
   }, [appSettings.logoUrl, appSettings.logoUpdatedAt]);
 
-  // Dynamically update Web App Manifest, Favicon, Apple Touch Icon, and SW cache whenever settings change
+  // Dynamically update Web App Manifest, Favicon, Apple Touch Icon, and SW cache in background (non-blocking)
   useEffect(() => {
     syncDynamicPwaBranding({
       logoUrl: appSettings.logoUrl,
+      logo192Url: appSettings.logo192Url,
       logoUpdatedAt: appSettings.logoUpdatedAt,
       competitionName,
       competitionSlogan,
     }).catch(() => {});
-  }, [appSettings.logoUrl, appSettings.logoUpdatedAt, competitionName, competitionSlogan]);
+  }, [
+    appSettings.logoUrl,
+    appSettings.logo192Url,
+    appSettings.logoUpdatedAt,
+    competitionName,
+    competitionSlogan,
+  ]);
 
   // Hydrate & subscribe to anti-repeat consumed question history (localStorage + IndexedDB + Firestore played_history)
   useEffect(() => {

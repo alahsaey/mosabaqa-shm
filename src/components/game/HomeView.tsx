@@ -80,6 +80,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
               <img
                 src={resolvedLogo}
                 alt={competitionName}
+                decoding="async"
+                loading="eager"
                 className="w-16 h-16 sm:w-20 sm:h-20 rounded-2xl object-cover border-2 border-[#C9A24D]/70 shadow-lg bg-[#13253E]"
                 onError={(e) => {
                   e.currentTarget.src = BRAND_ASSETS.emblem;

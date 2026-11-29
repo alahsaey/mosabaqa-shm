@@ -19,7 +19,7 @@ import { BRAND_ASSETS } from '../../lib/assets';
 import {
   appendLogoCacheBuster,
   isValidCustomLogoUrl,
-  processUploadedLogoFile,
+  optimizeLogoImage,
   syncDynamicPwaBranding,
 } from '../../services/pwaBrandingService';
 import {
@@ -53,6 +53,8 @@ export const AdminLogsAndDataTab: React.FC<AdminLogsAndDataTabProps> = ({
     settings.competitionSlogan || 'منصة ثقافية معرفية تنافسية مستندة إلى المصادر المعتبرة'
   );
   const [logoUrl, setLogoUrl] = useState(settings.logoUrl || '');
+  const [logo192Url, setLogo192Url] = useState(settings.logo192Url || '');
+  const [logoMetaInfo, setLogoMetaInfo] = useState<string | null>(null);
   const [uploadingLogo, setUploadingLogo] = useState(false);
   const [correctUrl, setCorrectUrl] = useState(settings.correctSoundUrl || '');
   const [wrongUrl, setWrongUrl] = useState(settings.wrongSoundUrl || '');
@@ -72,6 +74,7 @@ export const AdminLogsAndDataTab: React.FC<AdminLogsAndDataTabProps> = ({
       settings.competitionSlogan || 'منصة ثقافية معرفية تنافسية مستندة إلى المصادر المعتبرة'
     );
     setLogoUrl(settings.logoUrl || '');
+    setLogo192Url(settings.logo192Url || '');
     setCorrectUrl(settings.correctSoundUrl || '');
     setWrongUrl(settings.wrongSoundUrl || '');
     setVictoryUrl(settings.victorySoundUrl || '');
@@ -90,10 +93,23 @@ export const AdminLogsAndDataTab: React.FC<AdminLogsAndDataTabProps> = ({
     }
     setUploadingLogo(true);
     setNotice(null);
+    setLogoMetaInfo(null);
     try {
-      const optimizedDataUrl = await processUploadedLogoFile(file);
-      setLogoUrl(optimizedDataUrl);
-      setNotice('تم تجهيز الشعار بمقاس 512×512 بنجاح. اضغط «حفظ الإعدادات» لتحديث أيقونة التطبيق فوراً.');
+      const optimized = await optimizeLogoImage(file);
+      const kb512 = Math.max(1, Math.round(optimized.bytes512 / 1024));
+      const kb192 = Math.max(1, Math.round(optimized.bytes192 / 1024));
+      const fmt =
+        optimized.mimeType === 'image/webp'
+          ? 'WebP'
+          : optimized.mimeType === 'image/png'
+            ? 'PNG'
+            : 'JPEG';
+      setLogoUrl(optimized.logo512);
+      setLogo192Url(optimized.logo192);
+      setLogoMetaInfo(`512×512 (${kb512} KB) • 192×192 (${kb192} KB) • ${fmt}`);
+      setNotice(
+        `تم ضغط وتجهيز الشعار تلقائياً إلى 512×512 (${kb512} كيلوبايت) و192×192 (${kb192} كيلوبايت). اضغط «حفظ الإعدادات» لتحديث أيقونة التطبيق فوراً.`
+      );
     } catch {
       setNotice('تعذر معالجة ملف الصورة. يرجى المحاولة بصورة أخرى.');
     } finally {
@@ -107,10 +123,15 @@ export const AdminLogsAndDataTab: React.FC<AdminLogsAndDataTabProps> = ({
     try {
       const nowStamp = Date.now();
       const trimmedLogo = logoUrl.trim();
+      const trimmedLogo192 = logo192Url.trim();
       const cacheBustedLogo =
         trimmedLogo && isValidCustomLogoUrl(trimmedLogo)
           ? appendLogoCacheBuster(trimmedLogo, nowStamp)
           : '';
+      const cacheBustedLogo192 =
+        trimmedLogo192 && isValidCustomLogoUrl(trimmedLogo192)
+          ? appendLogoCacheBuster(trimmedLogo192, nowStamp)
+          : cacheBustedLogo;
       const resolvedName = compName.trim() || 'مسابقة ابوالفواطم';
       const resolvedSlogan = compSlogan.trim();
 
@@ -118,6 +139,7 @@ export const AdminLogsAndDataTab: React.FC<AdminLogsAndDataTabProps> = ({
         competitionName: resolvedName,
         competitionSlogan: resolvedSlogan,
         logoUrl: cacheBustedLogo,
+        logo192Url: cacheBustedLogo ? cacheBustedLogo192 : '',
         logoUpdatedAt: nowStamp,
         correctSoundUrl: correctUrl.trim(),
         wrongSoundUrl: wrongUrl.trim(),
@@ -129,18 +151,20 @@ export const AdminLogsAndDataTab: React.FC<AdminLogsAndDataTabProps> = ({
 
       await syncDynamicPwaBranding({
         logoUrl: cacheBustedLogo,
+        logo192Url: cacheBustedLogo ? cacheBustedLogo192 : '',
         logoUpdatedAt: nowStamp,
         competitionName: resolvedName,
         competitionSlogan: resolvedSlogan,
       });
 
       await dataService.logActivity({
-        action: 'تحديث الإعدادات العامة وشعار التطبيق (PWA) والصوتيات',
+        action: 'تحديث الإعدادات العامة وشعار التطبيق المحسّن (PWA 512/192) والصوتيات',
         targetType: 'settings',
         actorEmail,
       });
       setLogoUrl(cacheBustedLogo);
-      setNotice('تم حفظ الإعدادات وتحديث شعار وأيقونة تثبيت التطبيق (PWA) مع تجاوز الكاش تلقائياً.');
+      setLogo192Url(cacheBustedLogo ? cacheBustedLogo192 : '');
+      setNotice('تم حفظ الإعدادات وتحديث شعار وأيقونة التطبيق (512×512 و192×192) وتجاوز الكاش تلقائياً.');
     } finally {
       setSaving(false);
     }
@@ -377,7 +401,11 @@ export const AdminLogsAndDataTab: React.FC<AdminLogsAndDataTabProps> = ({
               {logoUrl && (
                 <button
                   type="button"
-                  onClick={() => setLogoUrl('')}
+                  onClick={() => {
+                    setLogoUrl('');
+                    setLogo192Url('');
+                    setLogoMetaInfo(null);
+                  }}
                   className="px-3.5 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
@@ -386,6 +414,12 @@ export const AdminLogsAndDataTab: React.FC<AdminLogsAndDataTabProps> = ({
               )}
             </div>
 
+            {logoMetaInfo && (
+              <div className="px-3 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px] font-bold font-mono inline-block">
+                ضغط ذكي تلقائي (&lt;120 KB): {logoMetaInfo}
+              </div>
+            )}
+
             <div>
               <label className="text-[11px] font-bold text-slate-500 block mb-1">
                 أو أدخل رابط شعار مباشر (HTTPS — يُضاف له معامل زمني تلقائي ?v= لتحديث الكاش)
@@ -393,10 +427,14 @@ export const AdminLogsAndDataTab: React.FC<AdminLogsAndDataTabProps> = ({
               <input
                 type="text"
                 value={logoUrl.startsWith('data:image/') ? '' : logoUrl}
-                onChange={(e) => setLogoUrl(e.target.value)}
+                onChange={(e) => {
+                  setLogoUrl(e.target.value);
+                  setLogo192Url('');
+                  setLogoMetaInfo(null);
+                }}
                 placeholder={
                   logoUrl.startsWith('data:image/')
-                    ? 'تم رفع صورة شعار مدمجة بنجاح — يمكنك لصق رابط بديل هنا إذا رغبت'
+                    ? 'تم ضغط الشعار تلقائياً بمقاسي 512×512 و192×192 (<120 KB) — يمكنك لصق رابط بديل هنا إذا رغبت'
                     : 'https://example.com/logo.png'
                 }
                 className="w-full px-3.5 py-2 rounded-xl bg-[#FAF7F2] border border-[#E6DFD1] text-xs font-mono dir-ltr"

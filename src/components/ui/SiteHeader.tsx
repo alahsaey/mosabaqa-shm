@@ -69,6 +69,8 @@ export const SiteHeader: React.FC<SiteHeaderProps> = ({
           <img
             src={resolvedLogo}
             alt={competitionName}
+            decoding="async"
+            loading="eager"
             className="w-10 h-10 rounded-xl object-cover border border-[#C9A24D]/60 bg-[#13253E]"
             onError={(e) => {
               e.currentTarget.src = BRAND_ASSETS.emblem;
