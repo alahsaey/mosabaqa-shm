@@ -8,6 +8,9 @@ import {
   AlertTriangle,
   Save,
   ExternalLink,
+  Zap,
+  Globe,
+  Library,
 } from 'lucide-react';
 import {
   ApprovedSource,
@@ -17,7 +20,13 @@ import {
   QuestionType,
   ScoringSettings,
 } from '../../types';
-import { geminiQuestionEngine, GeneratedGroundedQuestion } from '../../services/geminiQuestionEngine';
+import {
+  GeneratedGroundedQuestion,
+  GeminiApiKeyTestResult,
+  getGeminiKeyDiagnostics,
+  testActiveGeminiKey,
+  twelverKnowledgeGenerator,
+} from '../../services/twelverKnowledgeGenerator';
 import { dataService } from '../../lib/dataService';
 import { DIFFICULTY_LABELS, QUESTION_TYPE_LABELS } from '../../constants';
 
@@ -48,6 +57,21 @@ export const AdminAiGeneratorTab: React.FC<AdminAiGeneratorTabProps> = ({
   const [previewList, setPreviewList] = useState<GeneratedGroundedQuestion[]>([]);
   const [saveAsApproved, setSaveAsApproved] = useState(false);
   const [savedSuccess, setSavedSuccess] = useState<string | null>(null);
+  const [testingKey, setTestingKey] = useState(false);
+  const [keyTestResult, setKeyTestResult] = useState<GeminiApiKeyTestResult | null>(null);
+  const keyDiag = getGeminiKeyDiagnostics();
+
+  const handleTestKey = async () => {
+    if (testingKey) return;
+    setTestingKey(true);
+    setKeyTestResult(null);
+    try {
+      const res = await testActiveGeminiKey();
+      setKeyTestResult(res);
+    } finally {
+      setTestingKey(false);
+    }
+  };
 
   const activeCategory = useMemo(
     () => categories.find((c) => c.id === categoryId) || categories[0],
@@ -80,15 +104,15 @@ export const AdminAiGeneratorTab: React.FC<AdminAiGeneratorTabProps> = ({
 
     try {
       const res = balancedDomainLocked
-        ? await geminiQuestionEngine.generateForCategory({
+        ? await twelverKnowledgeGenerator.generateForCategory({
             category: activeCategory,
-            approvedSources: effectiveSources,
+            approvedSources: selectedSourceIds.length > 0 ? effectiveSources : sources,
             scoringSettings,
             tierDistribution: { easy: 3, medium: 3, hard: 3 },
             existingQuestions: (activeCategory.questions || []).map((q) => q.text),
             autoApproveVerifiedAI: competitionConfig.autoApproveVerifiedAI,
           })
-        : await geminiQuestionEngine.generateQuestions({
+        : await twelverKnowledgeGenerator.generateQuestions({
             categoryId: activeCategory.id,
             categoryName: activeCategory.name,
             categoryDescription: activeCategory.description,
@@ -178,19 +202,56 @@ export const AdminAiGeneratorTab: React.FC<AdminAiGeneratorTabProps> = ({
         </p>
       </div>
 
-      {/* Strict Grounding Guard Card */}
-      <div className="p-4 rounded-2xl bg-[#0B192C] text-[#FAF7F2] border border-[#C9A24D]/40 flex flex-wrap items-center justify-between gap-4">
-        <div className="flex items-center gap-3">
-          <BookOpen className="w-6 h-6 text-[#C9A24D] shrink-0" />
-          <div>
-            <div className="font-bold text-sm text-[#D9B768]">حالة المصادر المفعلة للتوليد</div>
-            <div className="text-xs text-slate-300 mt-0.5">
-              يعتمد التوليد حالياً على <strong className="text-white">{effectiveSources.length}</strong> مصدر معتمد من أصل{' '}
-              {approvedWhitelist.length} مصدر في القائمة البيضاء.
+      {/* Dual-Mode Twelver Grounding & Engine Health Card */}
+      <div className="p-4 sm:p-5 rounded-2xl bg-[#0B192C] text-[#FAF7F2] border border-[#C9A24D]/40 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            {effectiveSources.some((s) => /^https?:\/\//i.test(s.url || '')) ? (
+              <Globe className="w-6 h-6 text-[#C9A24D] shrink-0" />
+            ) : (
+              <Library className="w-6 h-6 text-[#C9A24D] shrink-0" />
+            )}
+            <div>
+              <div className="font-bold text-sm text-[#D9B768]">
+                {effectiveSources.some((s) => /^https?:\/\//i.test(s.url || ''))
+                  ? 'الوضع الأول: الاستناد إلى الروابط المخصصة عبر Google Search'
+                  : 'الوضع الثاني: التوليد التلقائي بأمهات الكتب الشيعية الاثني عشرية'}
+              </div>
+              <div className="text-xs text-slate-300 mt-0.5">
+                {effectiveSources.length > 0
+                  ? `مرتبط بـ ${effectiveSources.length} مرجع/رابط معتمد من بنك المراجع.`
+                  : 'يلتزم المحرك تلقائياً بمكتبة الكافي وبحار الأنوار والميزان والغدير ونهج البلاغة (أو تخصص القسم العلمي/الثقافي).'}
+              </div>
             </div>
           </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[11px] font-mono text-slate-300 bg-white/10 px-2.5 py-1 rounded-lg" dir="ltr">
+              {keyDiag.hasKey ? keyDiag.maskedKey : 'NO KEY'}
+            </span>
+            <button
+              type="button"
+              disabled={testingKey}
+              onClick={handleTestKey}
+              className="px-3.5 py-1.5 rounded-xl bg-[#C9A24D] hover:bg-[#D9B768] disabled:opacity-55 text-[#0B192C] text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
+            >
+              {testingKey ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Zap className="w-3.5 h-3.5" />}
+              <span>اختبار صلاحية المفتاح الآن ⚡</span>
+            </button>
+          </div>
         </div>
-        <span className="text-xs font-bold text-emerald-300">الاستناد الإلزامي مفعل ✓</span>
+
+        {keyTestResult && (
+          <div
+            className={`p-3 rounded-xl text-xs font-bold border ${
+              keyTestResult.ok
+                ? 'bg-emerald-950/60 border-emerald-400/50 text-emerald-200'
+                : 'bg-rose-950/60 border-rose-400/50 text-rose-200'
+            }`}
+          >
+            {keyTestResult.message}
+          </div>
+        )}
       </div>
 
       {/* Generator Controls */}

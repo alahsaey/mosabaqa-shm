@@ -28,8 +28,7 @@ import {
 import { dataService, formatFriendlyArabicError, isNetworkOrOfflineError } from '../../lib/dataService';
 import { dispatchQuestionsPurgedEvent } from '../../lib/adminSessionGuard';
 import { authService } from '../../services/authService';
-import { aiService } from '../../services/aiService';
-import { geminiQuestionEngine } from '../../services/geminiQuestionEngine';
+import { twelverKnowledgeGenerator } from '../../services/twelverKnowledgeGenerator';
 import { questionHistoryService } from '../../services/questionHistoryService';
 import { DIFFICULTY_LABELS, QUESTION_TYPE_LABELS } from '../../constants';
 import { ResetQuestionsModal } from './ResetQuestionsModal';
@@ -117,7 +116,7 @@ export const AdminQuestionsBankTab: React.FC<AdminQuestionsBankTabProps> = ({
 
     try {
       const existingList = regenMode === 'append' ? (cat.questions || []).map((q) => q.text) : [];
-      const res = await geminiQuestionEngine.generateForCategory({
+      const res = await twelverKnowledgeGenerator.generateForCategory({
         category: cat,
         approvedSources: sources,
         scoringSettings,
@@ -582,7 +581,10 @@ export const AdminQuestionsBankTab: React.FC<AdminQuestionsBankTabProps> = ({
     if (!editingModal?.question.text || !editingModal?.question.answer) return;
     setGeneratingOptions(true);
     try {
-      const opts = await aiService.generateOptions(editingModal.question.text, editingModal.question.answer);
+      const opts = await twelverKnowledgeGenerator.generateOptions(
+        editingModal.question.text,
+        editingModal.question.answer
+      );
       setEditingModal({
         ...editingModal,
         question: { ...editingModal.question, options: opts },
@@ -597,7 +599,7 @@ export const AdminQuestionsBankTab: React.FC<AdminQuestionsBankTabProps> = ({
     if (!targetCat || !bulkText.trim()) return;
     setBulkParsing(true);
     try {
-      const parsed = await aiService.parseBulkQuestions({
+      const parsed = await twelverKnowledgeGenerator.parseBulkQuestions({
         rawText: bulkText,
         sourceName: bulkSourceName || 'المصادر الشيعية المعتمدة',
       });

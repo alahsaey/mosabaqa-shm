@@ -1,4 +1,4 @@
-import { geminiQuestionEngine } from './geminiQuestionEngine';
+import { twelverKnowledgeGenerator } from './twelverKnowledgeGenerator';
 import { BRAND_ASSETS, getBespokeCategoryImage } from '../lib/assets';
 
 export interface CategoryPromptInput {
@@ -128,7 +128,7 @@ async function craftCategoryVisualPrompt(
   const fallbackPrompt = buildLocalCategoryVisualPrompt(input);
 
   try {
-    const crafted = await geminiQuestionEngine.craftCategoryImagePrompt({
+    const crafted = await twelverKnowledgeGenerator.craftCategoryImagePrompt({
       name: input.name,
       description: input.description || '',
       group: input.group || '',

@@ -55,9 +55,9 @@ import {
   clearLocalGeminiApiKey,
   GeminiApiKeyDiagnostics,
   GeminiApiKeyTestResult,
-  getGeminiApiKeyDiagnostics,
-  testActiveGeminiApiKey,
-} from '../../services/geminiQuestionEngine';
+  getGeminiKeyDiagnostics,
+  testActiveGeminiKey,
+} from '../../services/twelverKnowledgeGenerator';
 
 interface AdminLogsAndDataTabProps {
   mode: 'reports' | 'activity_logs' | 'general_settings';
@@ -105,12 +105,12 @@ export const AdminLogsAndDataTab: React.FC<AdminLogsAndDataTabProps> = ({
   const [justPurged, setJustPurged] = useState(false);
 
   // Active Gemini API Key Diagnostics (read-only masked preview + live test + clear local override)
-  const [keyDiag, setKeyDiag] = useState<GeminiApiKeyDiagnostics>(() => getGeminiApiKeyDiagnostics());
+  const [keyDiag, setKeyDiag] = useState<GeminiApiKeyDiagnostics>(() => getGeminiKeyDiagnostics());
   const [testingKey, setTestingKey] = useState(false);
   const [keyTestResult, setKeyTestResult] = useState<GeminiApiKeyTestResult | null>(null);
 
   const refreshKeyDiagnostics = () => {
-    setKeyDiag(getGeminiApiKeyDiagnostics());
+    setKeyDiag(getGeminiKeyDiagnostics());
   };
 
   const handleTestActiveGeminiKey = async () => {
@@ -119,7 +119,7 @@ export const AdminLogsAndDataTab: React.FC<AdminLogsAndDataTabProps> = ({
     setKeyTestResult(null);
     refreshKeyDiagnostics();
     try {
-      const result = await testActiveGeminiApiKey();
+      const result = await testActiveGeminiKey();
       setKeyTestResult(result);
     } finally {
       setTestingKey(false);
@@ -128,7 +128,7 @@ export const AdminLogsAndDataTab: React.FC<AdminLogsAndDataTabProps> = ({
 
   const handleClearLocalGeminiKey = async () => {
     const removed = clearLocalGeminiApiKey();
-    const updated = getGeminiApiKeyDiagnostics();
+    const updated = getGeminiKeyDiagnostics();
     setKeyDiag(updated);
     setKeyTestResult(null);
     setNotice(

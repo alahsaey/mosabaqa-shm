@@ -39,7 +39,7 @@ import {
   ScoringSettings,
 } from '../../types';
 import { DIFFICULTY_LABELS, QUESTION_TYPE_LABELS } from '../../constants';
-import { aiService } from '../../services/aiService';
+import { twelverKnowledgeGenerator } from '../../services/twelverKnowledgeGenerator';
 import { BrandIcon } from '../ui/BrandIcon';
 import { BoundedVideoClipPlayer } from './BoundedVideoClipPlayer';
 import { areVideoClipsApproved } from '../../services/videoService';
@@ -620,7 +620,7 @@ export const GameStageView: React.FC<GameStageViewProps> = ({
     if (!selectedQuestion || loadingHint || hintText) return;
     setLoadingHint(true);
     playSound?.('click');
-    const h = await aiService.generateHint(
+    const h = await twelverKnowledgeGenerator.generateHint(
       selectedQuestion.text,
       selectedQuestion.answer,
       selectedQuestion.originalExcerpt

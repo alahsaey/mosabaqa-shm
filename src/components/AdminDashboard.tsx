@@ -41,7 +41,7 @@ import { AdminQuestionsBankTab } from './admin/AdminQuestionsBankTab';
 import { AdminVideoStudioTab } from './admin/AdminVideoStudioTab';
 import { AdminAiGeneratorTab } from './admin/AdminAiGeneratorTab';
 import { AdminReviewQueueTab } from './admin/AdminReviewQueueTab';
-import { AdminSourcesTab } from './admin/AdminSourcesTab';
+import { ReferenceBankManager } from './ReferenceBankManager';
 import { AdminScoringAndConfigTab } from './admin/AdminScoringAndConfigTab';
 import { AdminSecurityTab } from './admin/AdminSecurityTab';
 import { AdminLogsAndDataTab } from './admin/AdminLogsAndDataTab';
@@ -72,7 +72,7 @@ const NAV_ITEMS: {
   { id: 'video_clips', label: 'مقاطع الفيديو الذكية', icon: Film, permission: 'manage_questions' },
   { id: 'ai_generator', label: 'توليد الأسئلة بالذكاء الاصطناعي', icon: Sparkles, permission: 'generate_ai' },
   { id: 'review_queue', label: 'مراجعة الأسئلة', icon: CheckSquare, permission: 'approve_questions' },
-  { id: 'sources', label: 'إدارة المصادر المعتمدة', icon: BookOpen, permission: 'manage_sources' },
+  { id: 'sources', label: 'بنك المراجع والمصادر المعتمدة', icon: BookOpen, permission: 'manage_sources' },
   { id: 'scoring', label: 'إعدادات نظام النقاط', icon: Award, permission: 'manage_scoring' },
   { id: 'competition_config', label: 'إعدادات المسابقة', icon: Sliders, permission: 'manage_settings' },
   { id: 'reports', label: 'التقارير والإحصائيات', icon: BarChart3, permission: 'view_reports' },
@@ -363,7 +363,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           )}
 
           {activeTab === 'sources' && (
-            <AdminSourcesTab sources={sources} categories={categories} actorEmail={actorIdentity} />
+            <ReferenceBankManager sources={sources} categories={categories} actorEmail={actorIdentity} />
           )}
 
           {(activeTab === 'scoring' || activeTab === 'competition_config') && (

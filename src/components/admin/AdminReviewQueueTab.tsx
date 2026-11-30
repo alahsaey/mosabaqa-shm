@@ -15,7 +15,7 @@ import {
 } from 'lucide-react';
 import { Category, Question, ReviewStatus } from '../../types';
 import { dataService } from '../../lib/dataService';
-import { aiService } from '../../services/aiService';
+import { twelverKnowledgeGenerator } from '../../services/twelverKnowledgeGenerator';
 import { DIFFICULTY_LABELS, QUESTION_TYPE_LABELS } from '../../constants';
 import { areVideoClipsApproved, formatTimeMMSS } from '../../services/videoService';
 
@@ -97,7 +97,7 @@ export const AdminReviewQueueTab: React.FC<AdminReviewQueueTabProps> = ({
   const handleRephrase = async (catId: string, q: Question) => {
     setRephrasingId(q.id);
     try {
-      const nextText = await aiService.rephraseText(q.text, 'question');
+      const nextText = await twelverKnowledgeGenerator.rephraseText(q.text, 'question');
       if (nextText && nextText !== q.text) {
         await dataService.updateQuestion(catId, q.id, { text: nextText });
       }
