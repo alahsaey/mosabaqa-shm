@@ -19,7 +19,11 @@ import {
   onSnapshot,
 } from 'firebase/firestore';
 import { db } from './firebase';
-import { getLocalAdminSession, requireLocalAdminSession } from './adminSessionGuard';
+import {
+  dispatchQuestionsAddedEvent,
+  getLocalAdminSession,
+  requireLocalAdminSession,
+} from './adminSessionGuard';
 import {
   ActiveQuestionTimerState,
   ActivityLogEntry,
@@ -38,6 +42,7 @@ import {
   VideoClipSegment,
   VideoSourceRecord,
   Category,
+  Question,
 } from '../types';
 
 export interface FirestoreErrorInfo {
@@ -108,7 +113,7 @@ export function formatFriendlyArabicError(
   if (/[\u0600-\u06FF]/.test(msg)) {
     return msg;
   }
-  return fallback;
+  return `${fallback} (التفاصيل: ${msg.slice(0, 220)})`;
 }
 
 const handleFirestoreError = (
@@ -911,6 +916,68 @@ export const dataService = {
     }
   },
 
+  async addQuestionsBatch(
+    catId: string,
+    questions: Array<Omit<DBQuestion, 'id' | 'categoryId'>>,
+    replaceLocal = false
+  ): Promise<Question[]> {
+    requireLocalAdminSession('manage_questions');
+    if (!Array.isArray(questions) || questions.length === 0) return [];
+
+    const colRef = collection(db, `categories/${catId}/questions`);
+    const prepared: Array<{ ref: DocumentReference; payload: Record<string, any>; localItem: Question }> = questions.map(
+      (q) => {
+        const ref = doc(colRef);
+        const payload = cleanData({
+          ...q,
+          reviewStatus: q.reviewStatus || 'approved',
+          createdAt: serverTimestamp(),
+        });
+        const localItem: Question = {
+          ...(q as any),
+          id: ref.id,
+          categoryId: catId,
+          isAnswered: false,
+          reviewStatus: q.reviewStatus || 'approved',
+        };
+        return { ref, payload, localItem };
+      }
+    );
+
+    try {
+      const BATCH_LIMIT = 450;
+      for (let i = 0; i < prepared.length; i += BATCH_LIMIT) {
+        const chunk = prepared.slice(i, i + BATCH_LIMIT);
+        const batch = writeBatch(db);
+        chunk.forEach((item) => batch.set(item.ref, item.payload));
+        await batch.commit();
+      }
+
+      const savedQuestions = prepared.map((p) => p.localItem);
+
+      // Dual-write local backup in localStorage + instant UI counter update
+      try {
+        if (typeof localStorage !== 'undefined') {
+          const backupKey = 'abf_local_questions_backup_v1';
+          const raw = localStorage.getItem(backupKey);
+          const parsed = raw ? JSON.parse(raw) : {};
+          const existingList: Question[] = !replaceLocal && Array.isArray(parsed?.[catId]) ? parsed[catId] : [];
+          const mergedMap = new Map<string, Question>();
+          [...existingList, ...savedQuestions].forEach((q) => mergedMap.set(q.id, q));
+          parsed[catId] = Array.from(mergedMap.values());
+          localStorage.setItem(backupKey, JSON.stringify(parsed));
+        }
+      } catch {
+        // Ignore localStorage quota issues
+      }
+
+      dispatchQuestionsAddedEvent(catId, savedQuestions, replaceLocal);
+      return savedQuestions;
+    } catch (e) {
+      return handleFirestoreError(e, 'write', `categories/${catId}/questions`);
+    }
+  },
+
   async updateQuestion(catId: string, qId: string, data: Partial<DBQuestion>) {
     try {
       await updateDoc(doc(db, `categories/${catId}/questions`, qId), cleanData(data));
@@ -971,6 +1038,19 @@ export const dataService = {
           totalBatches,
         });
       }
+
+      try {
+        if (typeof localStorage !== 'undefined') {
+          const raw = localStorage.getItem('abf_local_questions_backup_v1');
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            if (parsed && typeof parsed === 'object') {
+              delete parsed[catId];
+              localStorage.setItem('abf_local_questions_backup_v1', JSON.stringify(parsed));
+            }
+          }
+        }
+      } catch {}
 
       return { deletedCount: deletedIds.length, deletedIds };
     } catch (e) {
@@ -1055,6 +1135,12 @@ export const dataService = {
           totalBatches,
         });
       }
+
+      try {
+        if (typeof localStorage !== 'undefined') {
+          localStorage.removeItem('abf_local_questions_backup_v1');
+        }
+      } catch {}
 
       return {
         deletedCount: deletedIds.length,

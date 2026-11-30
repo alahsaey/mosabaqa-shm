@@ -112,7 +112,7 @@ export const AdminQuestionsBankTab: React.FC<AdminQuestionsBankTabProps> = ({
     const cat = regenCatModal;
     setRegenBusy(true);
     setFeedback(null);
-    setRegenProgress(`جاري توليد 12 سؤالاً مقفولاً على قسم «${cat.name}» (20 / 40 / 60 نقطة)...`);
+    setRegenProgress(`جاري توليد 9 أسئلة مركّزة ومقفولة على قسم «${cat.name}» (3×20 + 3×40 + 3×60 نقطة)...`);
 
     try {
       const existingList = regenMode === 'append' ? (cat.questions || []).map((q) => q.text) : [];
@@ -120,7 +120,7 @@ export const AdminQuestionsBankTab: React.FC<AdminQuestionsBankTabProps> = ({
         category: cat,
         approvedSources: sources,
         scoringSettings,
-        tierDistribution: { easy: 4, medium: 4, hard: 4 },
+        tierDistribution: { easy: 3, medium: 3, hard: 3 },
         existingQuestions: existingList,
         autoApproveVerifiedAI: true,
       });
@@ -136,28 +136,28 @@ export const AdminQuestionsBankTab: React.FC<AdminQuestionsBankTabProps> = ({
         await questionHistoryService.removeQuestionIdsFromHistory(deletedIds);
       }
 
-      setRegenProgress(`جاري حفظ ${res.questions.length} سؤالاً جديداً بدقة في القسم...`);
-      for (const q of res.questions) {
-        await dataService.addQuestion(cat.id, {
-          text: q.text,
-          answer: q.answer,
-          points: q.points,
-          questionType: q.questionType || 'multiple_choice',
-          difficulty: q.difficulty || 'medium',
-          options: q.options,
-          imageUrl: '',
-          source: q.sourceName || `مراجع ${cat.name}`,
-          sourceName: q.sourceName || `مراجع ${cat.name}`,
-          sourceUrl: q.sourceUrl || '',
-          sourceId: q.sourceId,
-          volumePageOrHadith: q.volumePageOrHadith || cat.name,
-          originalExcerpt: q.originalExcerpt || '',
-          hint: q.hint || '',
-          needsManualVerification: Boolean(q.needsManualVerification),
-          verificationNote: q.verificationNote || '',
-          reviewStatus: 'approved',
-        });
-      }
+      setRegenProgress(`جاري حفظ ${res.questions.length} سؤالاً جديداً بدفعة واحدة (Firestore + LocalStorage)...`);
+      const preparedQuestions = res.questions.map((q) => ({
+        text: q.text,
+        answer: q.answer,
+        points: q.points,
+        questionType: q.questionType || 'multiple_choice',
+        difficulty: q.difficulty || 'medium',
+        options: q.options,
+        imageUrl: '',
+        source: q.sourceName || `مراجع ${cat.name}`,
+        sourceName: q.sourceName || `مراجع ${cat.name}`,
+        sourceUrl: q.sourceUrl || '',
+        sourceId: q.sourceId,
+        volumePageOrHadith: q.volumePageOrHadith || cat.name,
+        originalExcerpt: q.originalExcerpt || '',
+        hint: q.hint || '',
+        needsManualVerification: Boolean(q.needsManualVerification),
+        verificationNote: q.verificationNote || '',
+        reviewStatus: 'approved' as const,
+      }));
+
+      await dataService.addQuestionsBatch(cat.id, preparedQuestions, regenMode === 'replace');
 
       await dataService.logActivity({
         action: regenMode === 'replace' ? 'إعادة توليد أسئلة قسم بدقة (من بنك الأسئلة)' : 'إضافة دفعة أسئلة دقيقة لقسم',
@@ -654,7 +654,7 @@ export const AdminQuestionsBankTab: React.FC<AdminQuestionsBankTabProps> = ({
                   setRegenCatModal(selectedCategoryObj);
                 }}
                 className="px-4 py-2.5 bg-[#0B192C] hover:bg-[#13253E] disabled:opacity-60 text-[#F4D98E] border border-[#C9A24D]/50 text-xs font-extrabold rounded-xl flex items-center gap-2 cursor-pointer shadow-sm"
-                title="مسح الأسئلة الخاطئة وتوليد 12 سؤالاً جديداً متدرجاً (20/40/60) مقفولاً على هذا القسم"
+                title="مسح الأسئلة الخاطئة وتوليد 9 أسئلة مركّزة متدرجة (3×20 + 3×40 + 3×60) مقفولة على هذا القسم"
               >
                 <Target className="w-4 h-4 text-[#C9A24D]" />
                 <span>
@@ -1394,7 +1394,7 @@ export const AdminQuestionsBankTab: React.FC<AdminQuestionsBankTabProps> = ({
                 >
                   <div className="text-xs font-extrabold">استبدال الأسئلة الحالية بالكامل (موصى به)</div>
                   <div className={`text-[11px] mt-1 ${regenMode === 'replace' ? 'text-slate-300' : 'text-slate-600'}`}>
-                    حذف الأسئلة السابقة وتوليد 12 سؤالاً جديداً متدرجاً (20 / 40 / 60 نقطة) حصراً في «{regenCatModal.name}».
+                    حذف الأسئلة السابقة وتوليد 9 أسئلة مركّزة متدرجة (3×20 + 3×40 + 3×60 نقطة) حصراً في «{regenCatModal.name}».
                   </div>
                 </button>
 
@@ -1408,9 +1408,9 @@ export const AdminQuestionsBankTab: React.FC<AdminQuestionsBankTabProps> = ({
                       : 'bg-[#FAF7F2] text-[#0B192C] border-[#E6DFD1]'
                   }`}
                 >
-                  <div className="text-xs font-extrabold">إضافة 12 سؤالاً جديداً مع الإبقاء على الحالية</div>
+                  <div className="text-xs font-extrabold">إضافة 9 أسئلة جديدة مع الإبقاء على الحالية</div>
                   <div className={`text-[11px] mt-1 ${regenMode === 'append' ? 'text-slate-300' : 'text-slate-600'}`}>
-                    توليد وإضافة 12 سؤالاً مقفولاً على الموضوع مع الحفاظ على الأسئلة الحالية.
+                    توليد وإضافة 9 أسئلة مركّزة مقفولة على الموضوع مع الحفاظ على الأسئلة الحالية.
                   </div>
                 </button>
               </div>

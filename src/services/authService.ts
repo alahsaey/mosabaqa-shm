@@ -229,8 +229,23 @@ function detectSimpleDeviceName(): string {
   return 'متصفح الويب';
 }
 
+const ADMIN_TOKEN_STORAGE_KEY = 'abf_admin_token_v1';
+
+function readStoredSessionToken(): string | null {
+  try {
+    if (typeof localStorage === 'undefined') return null;
+    const raw = localStorage.getItem(ADMIN_TOKEN_STORAGE_KEY);
+    return raw && raw.includes('.') ? raw : null;
+  } catch {
+    return null;
+  }
+}
+
 export const authService = {
   getSessionToken(): string | null {
+    if (!memorySessionToken) {
+      memorySessionToken = readStoredSessionToken();
+    }
     return memorySessionToken;
   },
 
@@ -245,8 +260,12 @@ export const authService = {
     memoryCurrentUser = user;
     memorySessionToken = token;
     setLocalAdminSession(user);
-    // Purge any legacy browser-stored tokens or flags
     try {
+      if (user && token) {
+        localStorage.setItem(ADMIN_TOKEN_STORAGE_KEY, token);
+      } else if (!user) {
+        localStorage.removeItem(ADMIN_TOKEN_STORAGE_KEY);
+      }
       sessionStorage.removeItem('abf_admin_session_token');
       sessionStorage.removeItem('abf_admin_authenticated');
       localStorage.removeItem('abf_admin_authenticated');

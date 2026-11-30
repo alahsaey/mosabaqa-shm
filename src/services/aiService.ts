@@ -1,38 +1,14 @@
 import { ApprovedSource, Category, QuestionDifficulty, QuestionType, ScoringSettings } from '../types';
 import { getAdminAuthHeaders } from '../lib/adminAuthHeaders';
+import {
+  generateFocusedCategoryQuestions,
+  generateGroundedQuestionsBatch,
+  GenerateGroundedResult,
+  GeneratedGroundedQuestion,
+  TierDistribution,
+} from './aiQuestionGenerator';
 
-export interface GeneratedGroundedQuestion {
-  categoryId?: string;
-  text: string;
-  questionType: QuestionType;
-  answer: string;
-  options?: string[];
-  difficulty: QuestionDifficulty;
-  points: number;
-  imageUrl?: string;
-  source: string;
-  sourceName: string;
-  sourceUrl: string;
-  sourceId?: string;
-  volumePageOrHadith: string;
-  originalExcerpt: string;
-  hint?: string;
-  needsManualVerification: boolean;
-  verificationNote?: string;
-  reviewStatus: 'pending' | 'approved' | 'rejected' | 'archived';
-}
-
-export interface TierDistribution {
-  easy: number;
-  medium: number;
-  hard: number;
-}
-
-export interface GenerateGroundedResult {
-  insufficientSource: boolean;
-  message?: string;
-  questions: GeneratedGroundedQuestion[];
-}
+export type { GenerateGroundedResult, GeneratedGroundedQuestion, TierDistribution };
 
 export interface SourceVerifyResult {
   ok: boolean;
@@ -82,31 +58,12 @@ export const aiService = {
     allowTopicGroundedGeneration?: boolean;
     tierDistribution?: TierDistribution;
   }): Promise<GenerateGroundedResult> {
-    const headers = await getAdminAuthHeaders({ 'Content-Type': 'application/json' });
-    const res = await fetch('/api/ai/generate-questions', {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({
-        strictDomainLock: true,
-        ...params,
-      }),
-    });
-
-    const data = await res.json();
-    if (!res.ok) {
-      throw new Error(data.error || 'تعذر توليد الأسئلة من الخادم.');
-    }
-
-    return {
-      insufficientSource: Boolean(data.insufficientSource),
-      message: data.message || '',
-      questions: Array.isArray(data.questions) ? data.questions : [],
-    };
+    return generateGroundedQuestionsBatch(params);
   },
 
   /**
    * Strict Domain-Locked generator bound directly to a single category (name + description + group).
-   * Generates balanced 20/40/60 tier questions strictly inside the category's topic with zero off-topic drift.
+   * Generates focused 9-question batches (3×20 + 3×40 + 3×60) strictly inside the category's topic.
    */
   async generateQuestionsForCategory(params: {
     category: Pick<Category, 'id' | 'name' | 'description' | 'group' | 'linkedSourceIds' | 'allowedQuestionTypes'>;
@@ -116,44 +73,7 @@ export const aiService = {
     existingQuestions?: string[];
     autoApproveVerifiedAI?: boolean;
   }): Promise<GenerateGroundedResult> {
-    const {
-      category,
-      approvedSources = [],
-      scoringSettings,
-      tierDistribution = { easy: 4, medium: 4, hard: 4 },
-      existingQuestions = [],
-      autoApproveVerifiedAI = true,
-    } = params;
-
-    // Bind ONLY sources explicitly linked to this category (never pull unrelated general sources!)
-    const linkedApproved = approvedSources.filter(
-      (s) =>
-        s.isApproved &&
-        ((category.linkedSourceIds || []).includes(s.id) ||
-          (s.linkedCategoryIds || []).includes(category.id))
-    );
-
-    const allowedTypes =
-      Array.isArray(category.allowedQuestionTypes) && category.allowedQuestionTypes.length > 0
-        ? category.allowedQuestionTypes
-        : (['multiple_choice'] as QuestionType[]);
-
-    return this.generateGroundedQuestions({
-      categoryId: category.id,
-      categoryName: category.name,
-      categoryDescription: category.description || '',
-      categoryGroup: category.group || '',
-      approvedSources: linkedApproved,
-      difficulty: 'medium',
-      questionTypes: allowedTypes,
-      count: tierDistribution.easy + tierDistribution.medium + tierDistribution.hard,
-      existingQuestions,
-      scoringSettings,
-      autoApproveVerifiedAI,
-      strictDomainLock: true,
-      allowTopicGroundedGeneration: true,
-      tierDistribution,
-    });
+    return generateFocusedCategoryQuestions(params);
   },
 
   async generateOptions(question: string, answer: string, otherAnswers: string[] = []): Promise<string[]> {

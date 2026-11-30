@@ -411,7 +411,7 @@ export default function App() {
     }));
   }, [categories]);
 
-  // Immediately clear UI question arrays upon category or global purge (ensures counter resets to 0 even offline)
+  // Immediately clear or update UI question arrays upon purge or batch generation
   useEffect(() => {
     const handleQuestionsPurged = (event: Event) => {
       const customEvent = event as CustomEvent<{ categoryId?: string | null }>;
@@ -423,8 +423,36 @@ export default function App() {
         })
       );
     };
+    const handleQuestionsAdded = (event: Event) => {
+      const customEvent = event as CustomEvent<{
+        categoryId?: string;
+        questions?: Question[];
+        replace?: boolean;
+      }>;
+      const targetCatId = customEvent?.detail?.categoryId;
+      const incoming = customEvent?.detail?.questions;
+      const replace = Boolean(customEvent?.detail?.replace);
+      if (!targetCatId || !Array.isArray(incoming)) return;
+      setCategories((prev) =>
+        prev.map((cat) => {
+          if (cat.id !== targetCatId) return cat;
+          const base = replace ? [] : cat.questions || [];
+          const byId = new Map<string, Question>();
+          base.forEach((q) => byId.set(q.id, q));
+          incoming.forEach((q) => byId.set(q.id, { ...q, isAnswered: false }));
+          return hydrateCategoryQuestionsInMemory({
+            ...cat,
+            questions: Array.from(byId.values()),
+          });
+        })
+      );
+    };
     window.addEventListener('abf:questions-purged', handleQuestionsPurged);
-    return () => window.removeEventListener('abf:questions-purged', handleQuestionsPurged);
+    window.addEventListener('abf:questions-added', handleQuestionsAdded);
+    return () => {
+      window.removeEventListener('abf:questions-purged', handleQuestionsPurged);
+      window.removeEventListener('abf:questions-added', handleQuestionsAdded);
+    };
   }, []);
 
   // Persist active session in localStorage ONLY once at least one team has scored (> 0)

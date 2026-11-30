@@ -27,8 +27,27 @@ process.setMaxListeners(50);
 dotenv.config();
 
 // Strong secret for short-lived WebAuthn challenges and admin session tokens
-const SESSION_HMAC_KEY =
-  process.env.SESSION_SECRET || crypto.randomBytes(32).toString("hex");
+// Persisted in .cache/session-secret.key when SESSION_SECRET env var is unset so tokens survive server restarts
+const SESSION_SECRET_FILE = path.join(process.cwd(), ".cache", "session-secret.key");
+function loadOrCreateSessionHmacKey(): string {
+  const envSecret = (process.env.SESSION_SECRET || "").trim();
+  if (envSecret) return envSecret;
+  try {
+    if (fs.existsSync(SESSION_SECRET_FILE)) {
+      const saved = fs.readFileSync(SESSION_SECRET_FILE, "utf8").trim();
+      if (saved.length >= 32) return saved;
+    }
+    const generated = crypto.randomBytes(32).toString("hex");
+    const dir = path.dirname(SESSION_SECRET_FILE);
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(SESSION_SECRET_FILE, generated, { mode: 0o600 });
+    return generated;
+  } catch {
+    return crypto.randomBytes(32).toString("hex");
+  }
+}
+
+const SESSION_HMAC_KEY = loadOrCreateSessionHmacKey();
 
 // Passkey seal key: prefers SESSION_SECRET; retains backward-compatible fallback when unset
 const PASSKEY_SEAL_KEY =
@@ -509,8 +528,11 @@ async function fetchReadableSourceContent(url: string): Promise<{
   };
 }
 
+const PRIMARY_GEMINI_MODEL = "gemini-2.5-flash";
+const FALLBACK_GEMINI_MODELS = ["gemini-4-hydrogen", "gemini-2.5-pro"];
+
 function getAiClient(): GoogleGenAI | null {
-  const apiKey = process.env.GEMINI_API_KEY;
+  const apiKey = (process.env.GEMINI_API_KEY || process.env.VITE_GEMINI_API_KEY || "").trim();
   if (!apiKey) return null;
   return new GoogleGenAI({
     apiKey,
@@ -540,16 +562,57 @@ function isRetryableGeminiError(err: any): boolean {
   );
 }
 
+function isModelNotFoundError(err: any): boolean {
+  const status = err?.status ?? err?.code ?? err?.error?.code;
+  const msg = String(err?.message || err || "").toLowerCase();
+  return (
+    status === 404 ||
+    msg.includes("404") ||
+    msg.includes("not_found") ||
+    msg.includes("is not found") ||
+    msg.includes("not supported for generatecontent")
+  );
+}
+
+function isGeminiKeyError(err: any): boolean {
+  const status = err?.status ?? err?.code ?? err?.error?.code;
+  const msg = String(err?.message || err || "").toLowerCase();
+  return (
+    status === 403 ||
+    msg.includes("api_key_invalid") ||
+    msg.includes("api key not valid") ||
+    msg.includes("permission_denied") ||
+    msg.includes("403")
+  );
+}
+
+function getGeminiHttpStatus(err: any): number {
+  if (isGeminiKeyError(err)) return 503;
+  const msg = String(err?.message || err || "").toLowerCase();
+  if (err?.status === 429 || msg.includes("429") || msg.includes("resource_exhausted") || msg.includes("quota")) {
+    return 429;
+  }
+  if (isRetryableGeminiError(err)) return 503;
+  return 500;
+}
+
 function formatGeminiErrorMessage(err: any): string {
-  const raw = String(err?.message || err || "");
+  const raw = String(err?.message || err || "").trim();
   const lower = raw.toLowerCase();
+  const detailSuffix = raw ? ` (${raw.slice(0, 220)})` : "";
   if (lower.includes("429") || lower.includes("quota") || lower.includes("resource_exhausted")) {
-    return "تم تجاوز حد الطلبات المؤقت لواجهة الذكاء الاصطناعي. يرجى الانتظار قليلاً ثم إعادة المحاولة.";
+    return `تم تجاوز حد الطلبات المؤقت لواجهة الذكاء الاصطناعي. يرجى الانتظار قليلاً ثم إعادة المحاولة.${detailSuffix}`;
   }
   if (lower.includes("503") || lower.includes("unavailable") || lower.includes("high demand") || lower.includes("overloaded")) {
-    return "خدمة الذكاء الاصطناعي تشهد ضغطاً مؤقتاً في الطلبات حالياً (503). يرجى إعادة المحاولة بعد بضع ثوانٍ.";
+    return `خدمة الذكاء الاصطناعي تشهد ضغطاً مؤقتاً حالياً (503). يرجى إعادة المحاولة بعد بضع ثوانٍ.${detailSuffix}`;
   }
-  return raw || "حدث خطأ أثناء الاتصال بخدمة الذكاء الاصطناعي.";
+  if (isGeminiKeyError(err)) {
+    return `مفتاح GEMINI_API_KEY المضبوط في Settings > Secrets غير صالح أو يفتقر للصلاحية المطلوبة. يرجى التحقق منه وتحديثه في لوحة Settings > Secrets ثم إعادة المحاولة.${detailSuffix}`;
+  }
+  if (isModelNotFoundError(err)) {
+    return `النموذج المطلوب غير متاح أو غير مدعوم في هذا المشروع.${detailSuffix}`;
+  }
+  return raw ? `تعذر إتمام طلب الذكاء الاصطناعي: ${raw.slice(0, 240)}` : "حدث خطأ أثناء الاتصال بخدمة الذكاء الاصطناعي.";
 }
 
 async function callGeminiWithRetry<T>(
@@ -577,6 +640,31 @@ async function callGeminiWithRetry<T>(
   throw lastError;
 }
 
+async function generateContentWithModelFallback(
+  ai: GoogleGenAI,
+  paramsBuilder: (modelName: string) => any,
+  preferredModels: string[] = [PRIMARY_GEMINI_MODEL, ...FALLBACK_GEMINI_MODELS]
+) {
+  let lastError: any;
+  for (let i = 0; i < preferredModels.length; i++) {
+    const modelName = preferredModels[i];
+    try {
+      return await callGeminiWithRetry(() => ai.models.generateContent(paramsBuilder(modelName)), {
+        maxRetries: 2,
+      });
+    } catch (err: any) {
+      lastError = err;
+      const canFallback = i < preferredModels.length - 1 && isModelNotFoundError(err);
+      if (canFallback) {
+        console.warn(`[GEMINI FALLBACK] Model "${modelName}" unavailable, trying "${preferredModels[i + 1]}"...`);
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw lastError;
+}
+
 function safeJsonParse(raw: string): any {
   if (!raw) return null;
   let cleaned = raw.trim();
@@ -598,6 +686,116 @@ function safeJsonParse(raw: string): any {
     }
     return null;
   }
+}
+
+function safeParseQuestionsJson(rawText: string): {
+  questions: any[];
+  insufficientSource: boolean;
+  insufficientReason: string;
+} {
+  const input = String(rawText || "").trim();
+  if (!input) return { questions: [], insufficientSource: false, insufficientReason: "" };
+
+  let cleaned = input
+    .replace(/^```(?:json|JSON)?\s*/i, "")
+    .replace(/```\s*$/i, "")
+    .replace(/```(?:json|JSON)?/gi, "")
+    .trim();
+
+  const firstBrace = cleaned.indexOf("{");
+  const firstBracket = cleaned.indexOf("[");
+  if (firstBrace !== -1 || firstBracket !== -1) {
+    let startIdx = 0;
+    let endChar = "}";
+    if (firstBracket !== -1 && (firstBrace === -1 || firstBracket < firstBrace)) {
+      startIdx = firstBracket;
+      endChar = "]";
+    } else {
+      startIdx = firstBrace;
+      endChar = "}";
+    }
+    const lastIdx = cleaned.lastIndexOf(endChar);
+    if (lastIdx > startIdx) {
+      cleaned = cleaned.slice(startIdx, lastIdx + 1);
+    } else if (startIdx > 0) {
+      cleaned = cleaned.slice(startIdx);
+    }
+  }
+
+  try {
+    const direct = JSON.parse(cleaned);
+    if (Array.isArray(direct)) {
+      return {
+        questions: direct.filter((x) => x && typeof x === "object"),
+        insufficientSource: false,
+        insufficientReason: "",
+      };
+    }
+    if (direct && typeof direct === "object") {
+      return {
+        questions: Array.isArray(direct.questions)
+          ? direct.questions.filter((x: any) => x && typeof x === "object")
+          : [],
+        insufficientSource: Boolean(direct.insufficientSource),
+        insufficientReason: String(direct.insufficientReason || "").trim(),
+      };
+    }
+  } catch {
+    // Fall through to object-by-object recovery
+  }
+
+  const qAnchor = cleaned.indexOf('"questions"');
+  let scan = cleaned;
+  if (qAnchor !== -1) {
+    const br = cleaned.indexOf("[", qAnchor);
+    if (br !== -1) scan = cleaned.slice(br);
+  }
+
+  const recovered: any[] = [];
+  let inString = false;
+  let escaped = false;
+  let depth = 0;
+  let objStart = -1;
+
+  for (let i = 0; i < scan.length; i++) {
+    const ch = scan[i];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (ch === "\\") escaped = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+      continue;
+    }
+    if (ch === "{") {
+      if (depth === 0) objStart = i;
+      depth += 1;
+    } else if (ch === "}") {
+      if (depth > 0) {
+        depth -= 1;
+        if (depth === 0 && objStart !== -1) {
+          const candidate = scan.slice(objStart, i + 1);
+          objStart = -1;
+          try {
+            const obj = JSON.parse(candidate);
+            if (obj && typeof obj === "object" && obj.text && obj.answer) {
+              recovered.push(obj);
+            }
+          } catch {}
+        }
+      }
+    }
+  }
+
+  const reasonMatch = cleaned.match(/"insufficientReason"\s*:\s*"([^"]*)"/);
+  const insufMatch = cleaned.match(/"insufficientSource"\s*:\s*(true|false)/i);
+  return {
+    questions: recovered,
+    insufficientSource: insufMatch ? insufMatch[1].toLowerCase() === "true" : false,
+    insufficientReason: reasonMatch ? reasonMatch[1] : "",
+  };
 }
 
 // =========================================================================
@@ -1026,7 +1224,7 @@ async function startServer() {
     res.json({
       status: "ok",
       uptime: process.uptime(),
-      aiConfigured: !!process.env.GEMINI_API_KEY,
+      aiConfigured: Boolean((process.env.GEMINI_API_KEY || process.env.VITE_GEMINI_API_KEY || "").trim()),
     });
   });
 
@@ -1780,14 +1978,14 @@ async function startServer() {
   });
 
   // =========================================================================
-  // STRICT SHIA-SOURCES-GROUNDED AI ENGINE (SERVER-SIDE GEMINI-4-HYDROGEN)
+  // STRICT SHIA-SOURCES-GROUNDED AI ENGINE (SERVER-SIDE GEMINI)
   // =========================================================================
 
   app.post("/api/ai/generate-questions", requireAdminAuth, async (req, res) => {
     const ai = getAiClient();
     if (!ai) {
       return res.status(503).json({
-        error: "مفتاح GEMINI_API_KEY غير مضبوط على الخادم. يرجى إضافته في إعدادات البيئة.",
+        error: "مفتاح GEMINI_API_KEY غير مضبوط على الخادم. يرجى إضافته في إعدادات البيئة (Secrets).",
       });
     }
 
@@ -1799,7 +1997,7 @@ async function startServer() {
       approvedSources = [],
       difficulty = "medium",
       questionTypes = ["multiple_choice"],
-      count = 5,
+      count = 9,
       existingQuestions = [],
       letter,
       scoringSettings,
@@ -1810,7 +2008,14 @@ async function startServer() {
     } = req.body || {};
 
     const cleanCategoryName = String(categoryName || "").trim();
-    const cleanCategoryDesc = String(categoryDescription || "").trim();
+    const rawDesc = String(categoryDescription || "").trim();
+    const isPlaceholderDesc =
+      !rawDesc ||
+      rawDesc === "لا يوجد وصف مسجل لهذا القسم." ||
+      rawDesc === "لا يوجد وصف مسجل لهذا القسم" ||
+      rawDesc === "لا يوجد وصف" ||
+      rawDesc === "بدون وصف";
+    const cleanCategoryDesc = isPlaceholderDesc ? "" : rawDesc;
     const cleanCategoryGroup = String(categoryGroup || "").trim();
     const cleanCategoryId = String(categoryId || "").trim();
 
@@ -1818,7 +2023,10 @@ async function startServer() {
       return res.status(400).json({ error: "يجب تحديد اسم القسم أولاً قبل توليد الأسئلة." });
     }
 
-    // Strict Whitelist Filtering: Keep ONLY approved sources
+    const effectiveCategoryContext = cleanCategoryDesc
+      ? `القسم: "${cleanCategoryName}" — الوصف: (${cleanCategoryDesc})${cleanCategoryGroup ? ` — التصنيف الرئيسي: (${cleanCategoryGroup})` : ""}`
+      : `القسم: "${cleanCategoryName}" — التصنيف الرئيسي: (${cleanCategoryGroup || "المسابقات الثقافية والإسلامية"})`;
+
     const whitelist = Array.isArray(approvedSources)
       ? approvedSources.filter((s: any) => s && s.isApproved === true && (s.url || s.verifiedExcerpt))
       : [];
@@ -1831,7 +2039,6 @@ async function startServer() {
       });
     }
 
-    // Gather verified readable excerpts from each approved source when available
     const corpusParts: {
       id: string;
       name: string;
@@ -1885,7 +2092,7 @@ async function startServer() {
 
     const clampedCount = hasTierDist
       ? Math.min(Math.max(easyTarget + mediumTarget + hardTarget, 3), 18)
-      : Math.min(Math.max(Number(count) || 5, 1), 15);
+      : Math.min(Math.max(Number(count) || 9, 1), 18);
 
     const pointByDiff: Record<string, number> = {
       easy: Number(scoringSettings?.easyPoints) || 20,
@@ -1906,14 +2113,14 @@ async function startServer() {
 
     const domainLockClause = strictDomainLock
       ? `قفل الموضوع الإلزامي الصارم (Strict Domain Lock):
-- أنت خبير متخصص حصراً في موضوع القسم: "${cleanCategoryName}"${cleanCategoryDesc ? ` — الوصف: (${cleanCategoryDesc})` : ""}${cleanCategoryGroup ? ` — التصنيف: (${cleanCategoryGroup})` : ""}.
+- أنت خبير متخصص حصراً في ${effectiveCategoryContext}.
 - يُمنع منعاً باتاً كتابة أي سؤال خارج هذا النطاق الضيق والمحدد!
-- يُمنع منعاً باتاً توليد أسئلة ثقافة عامة عشوائية (مثل الأهرامات أو الفراعنة أو عواصم أو معلومات لا علاقة لها بالقسم "${cleanCategoryName}").
+- يُمنع منعاً باتاً توليد أسئلة ثقافة عامة عشوائية لا علاقة لها بموضوع "${cleanCategoryName}".
 - كل سؤال وإجابة وخيارات وتلميح يجب أن يكون مرتبطاً ارتباطاً مباشراً ووثيقاً بـ "${cleanCategoryName}" وحده.`
       : "";
 
     const tierProgressionRules = hasTierDist
-      ? `التوزيع الإلزامي الحقيقي لمستويات الصعوبة (إجمالي ${clampedCount} سؤالاً):
+      ? `التوزيع الإلزامي الحقيقي لمستويات الصعوبة (إجمالي ${clampedCount} سؤالاً بالضبط):
 - ${easyTarget} أسئلة بمستوى "easy" (${pointByDiff.easy} نقطة): حقائق أساسية ومشهورة ومباشرة في صلب موضوع "${cleanCategoryName}".
 - ${mediumTarget} أسئلة بمستوى "medium" (${pointByDiff.medium} نقطة): أحداث وشخصيات وتفاصيل متوسطة العمق داخل موضوع "${cleanCategoryName}".
 - ${hardTarget} أسئلة بمستوى "hard" (${pointByDiff.hard} نقطة): تفاصيل دقيقة ومعمّقة للمختصين في موضوع "${cleanCategoryName}".`
@@ -1923,15 +2130,17 @@ async function startServer() {
 - hard (${pointByDiff.hard} نقطة): تفصيل علمي أو تاريخي أو تخصصي دقيق داخل "${cleanCategoryName}".
 - expert (${pointByDiff.expert} نقطة): مسألة معمقة أو تفصيل نادر داخل "${cleanCategoryName}".`;
 
-    const systemInstruction = useTopicLockedMode
-      ? `أنت محرر علمي ومُعدّ أسئلة مسابقات تلفزيونية رصينة متخصص حصراً في موضوع: "${cleanCategoryName}"${cleanCategoryDesc ? ` (${cleanCategoryDesc})` : ""}.
+    const effectiveTopicDriven = useTopicLockedMode || Boolean(allowTopicGroundedGeneration);
+
+    const systemInstruction = effectiveTopicDriven
+      ? `أنت محرر علمي ومُعدّ أسئلة مسابقات تلفزيونية رصينة متخصص حصراً في ${effectiveCategoryContext}.
 ${domainLockClause}
 قواعد صارمة لا تقبل الاستثناء:
 1. التزم بدقة تامة بموضوع "${cleanCategoryName}" فقط، وتحرَّ الصحة التاريخية والعلمية والدينية (وفق المدرسة الإسلامية الشيعية الإثني عشرية عند تناول المواضيع الدينية أو التاريخية الإسلامية).
-2. صُغ أسئلة مشوّقة وواضحة ومناسبة للعرض التلفزيوني، مع إجابة واحدة دقيقة لا تحتمل اللبس، وأربعة خيارات منطقية ومتقاربة في أسئلة الاختيار من متعدد.
+2. صُغ أسئلة مشوّقة وواضحة ومناسبة للعرض التلفزيوني، مع إجابة واحدة دقيقة لا تحتمل اللبس، وأربعة خيارات منطقية ومتقاربة في أسئلة الاختيار من متعدد (من بينها الإجابة الصحيحة).
 3. يُمنع منعاً باتاً تضمين أي روابط صور أو أوصاف صور في الأسئلة النصية.
 4. ${tierProgressionRules}
-5. أدرج مع كل سؤال: sourceName (اسم المرجع/العمل/الكتاب الموثوق المرتبط بالموضوع)، volumePageOrHadith (اسم الفصل أو الحلقة أو الباب/الموضوع)، و originalExcerpt (توضيح أو مستند موجز يثبت صحة الإجابة بدقة).`
+5. أدرج مع كل سؤال: sourceName (اسم المرجع/الكتاب الموثوق)، volumePageOrHadith (الباب أو الفصل أو الموضوع)، و originalExcerpt (توضيح أو نص موجز يثبت صحة الإجابة بدقة).`
       : `أنت محرر علمي وباحث متخصص حصراً في التراث الإسلامي الشيعي الإثني عشري وإعداد أسئلة المسابقات الثقافية التلفزيونية الرصينة.
 ${domainLockClause}
 قواعد صارمة لا تقبل الاستثناء:
@@ -1942,89 +2151,108 @@ ${domainLockClause}
 5. ${tierProgressionRules}
 6. أدرج مع كل سؤال: sourceName و sourceUrl (مطابقين تماماً لأحد المصادر المرفقة)، volumePageOrHadith (إن وجد في النص أو اسم الباب/الموضوع)، و originalExcerpt (مقتبس حرفي دقيق من النص المرفق يثبت الإجابة).`;
 
-    const prompt = `المطلوب توليد ${clampedCount} سؤالاً ثقافياً دقيقاً ومقفولاً حصراً على موضوع القسم: "${cleanCategoryName}"${cleanCategoryDesc ? ` — (${cleanCategoryDesc})` : ""}${cleanCategoryGroup ? ` — التصنيف: (${cleanCategoryGroup})` : ""}.
-${hasTierDist ? `التوزيع المطلوب بالضبط: ${easyTarget} سهل (easy) + ${mediumTarget} متوسط (medium) + ${hardTarget} صعب (hard).` : `مستوى الصعوبة المطلوب: ${difficulty}.`}
+    const prompt = `المطلوب توليد ${clampedCount} سؤالاً ثقافياً دقيقاً ومقفولاً حصراً على ${effectiveCategoryContext}.
+${hasTierDist ? `التوزيع المطلوب بالضبط: ${easyTarget} سهل (easy) + ${mediumTarget} متوسط (medium) + ${hardTarget} صعب (hard) بإجمالي ${clampedCount} سؤالاً.` : `مستوى الصعوبة المطلوب: ${difficulty}.`}
 أنماط الأسئلة المسموحة: ${Array.isArray(questionTypes) && questionTypes.length > 0 ? questionTypes.join("، ") : "multiple_choice"}.
 ${letter ? `شرط الحرف: يجب أن تبدأ الإجابة بحرف (${letter}).` : ""}
 تأكيد إلزامي: كل سؤال يجب أن يكون حصراً عن "${cleanCategoryName}" ولا يُسمح بأي سؤال عام أو خارج الموضوع.
 ${existingQuestions.length > 0 ? `\nأسئلة موجودة مسبقاً (يمنع تكرارها أو التشابه معها):\n- ${existingQuestions.slice(-80).join("\n- ")}` : ""}
-${useTopicLockedMode ? "" : `\nالمصادر الشيعية المعتمدة المسموح الاستناد إليها فقط:\n${sourcesBundleText}`}`;
+${corpusParts.length > 0 ? `\n${useTopicLockedMode || effectiveTopicDriven ? "مراجع إضافية مرتبطة بالقسم للاستئناس بها:" : "المصادر الشيعية المعتمدة المسموح الاستناد إليها فقط:"}\n${sourcesBundleText}` : ""}`;
 
     try {
-      const response = await callGeminiWithRetry(() =>
-        ai.models.generateContent({
-          model: "gemini-4-hydrogen",
-          contents: prompt,
-          config: {
-            systemInstruction,
-            responseMimeType: "application/json",
-            responseSchema: {
-              type: Type.OBJECT,
-              properties: {
-                insufficientSource: { type: Type.BOOLEAN },
-                insufficientReason: { type: Type.STRING },
-                questions: {
-                  type: Type.ARRAY,
-                  items: {
-                    type: Type.OBJECT,
-                    properties: {
-                      text: { type: Type.STRING },
-                      questionType: { type: Type.STRING },
-                      answer: { type: Type.STRING },
-                      options: {
-                        type: Type.ARRAY,
-                        items: { type: Type.STRING },
-                      },
-                      difficulty: { type: Type.STRING },
-                      sourceName: { type: Type.STRING },
-                      sourceUrl: { type: Type.STRING },
-                      volumePageOrHadith: { type: Type.STRING },
-                      originalExcerpt: { type: Type.STRING },
-                      hint: { type: Type.STRING },
-                      needsManualVerification: { type: Type.BOOLEAN },
-                      verificationNote: { type: Type.STRING },
+      const response = await generateContentWithModelFallback(ai, (modelName) => ({
+        model: modelName,
+        contents: prompt,
+        config: {
+          systemInstruction,
+          responseMimeType: "application/json",
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              insufficientSource: { type: Type.BOOLEAN },
+              insufficientReason: { type: Type.STRING },
+              questions: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    text: { type: Type.STRING },
+                    questionType: { type: Type.STRING },
+                    answer: { type: Type.STRING },
+                    options: {
+                      type: Type.ARRAY,
+                      items: { type: Type.STRING },
                     },
-                    required: [
-                      "text",
-                      "questionType",
-                      "answer",
-                      "difficulty",
-                      "sourceName",
-                      "originalExcerpt",
-                    ],
+                    difficulty: { type: Type.STRING },
+                    sourceName: { type: Type.STRING },
+                    sourceUrl: { type: Type.STRING },
+                    volumePageOrHadith: { type: Type.STRING },
+                    originalExcerpt: { type: Type.STRING },
+                    hint: { type: Type.STRING },
+                    needsManualVerification: { type: Type.BOOLEAN },
+                    verificationNote: { type: Type.STRING },
                   },
+                  required: [
+                    "text",
+                    "questionType",
+                    "answer",
+                    "difficulty",
+                    "sourceName",
+                    "originalExcerpt",
+                  ],
                 },
               },
-              required: ["insufficientSource", "questions"],
             },
+            required: ["insufficientSource", "questions"],
           },
-        })
-      );
+        },
+      }));
 
-      const parsed = safeJsonParse(response.text || "{}");
-      if (!parsed || !Array.isArray(parsed.questions)) {
-        return res.status(502).json({ error: "تعذر قراءة مخرجات الذكاء الاصطناعي بصيغة صحيحة." });
+      const rawOutput = (response.text || "").trim();
+      const parsedPayload = safeParseQuestionsJson(rawOutput || "{}");
+      const rawQuestionsList = parsedPayload.questions;
+
+      if (!rawQuestionsList || rawQuestionsList.length === 0) {
+        if (parsedPayload.insufficientSource) {
+          return res.json({
+            insufficientSource: true,
+            message: parsedPayload.insufficientReason || `تعذر توليد أسئلة مطابقة لقسم «${cleanCategoryName}».`,
+            questions: [],
+          });
+        }
+        return res.status(502).json({
+          error: "تعذر قراءة مخرجات الذكاء الاصطناعي بصيغة JSON صالحة.",
+          details: rawOutput.slice(0, 200),
+        });
       }
+
+      const parsed = {
+        insufficientSource: parsedPayload.insufficientSource,
+        insufficientReason: parsedPayload.insufficientReason,
+      };
 
       const existingSet = new Set(existingQuestions.map((q: string) => String(q).trim().toLowerCase()));
       const validQuestions: any[] = [];
 
-      for (const rawQ of parsed.questions) {
+      for (const rawQ of rawQuestionsList) {
         const text = String(rawQ.text || "").trim();
         const answer = String(rawQ.answer || "").trim();
-        const excerpt = String(rawQ.originalExcerpt || "").trim();
+        const vol = String(rawQ.volumePageOrHadith || "").trim();
+        const excerpt =
+          String(rawQ.originalExcerpt || "").trim() ||
+          vol ||
+          `توثيق موضوعي في قسم «${cleanCategoryName}»`;
         const srcUrl = String(rawQ.sourceUrl || "").trim();
         const srcName = String(rawQ.sourceName || "").trim();
 
-        if (!text || !answer || excerpt.length < 10) continue;
+        if (!text || !answer) continue;
         if (existingSet.has(text.toLowerCase())) continue;
 
         let finalSourceName = srcName || `مراجع قسم ${cleanCategoryName}`;
         let finalSourceUrl = "";
         let finalSourceId = "";
 
-        if (!useTopicLockedMode) {
-          // Enforce strict whitelist match on source when operating in source-corpus mode
+        if (!effectiveTopicDriven && corpusParts.length > 0) {
           const matchedSource = corpusParts.find(
             (c) =>
               (srcUrl && c.url.trim().toLowerCase() === srcUrl.toLowerCase()) ||
@@ -2037,6 +2265,17 @@ ${useTopicLockedMode ? "" : `\nالمصادر الشيعية المعتمدة ا
           finalSourceName = finalSource.name;
           finalSourceUrl = finalSource.url;
           finalSourceId = finalSource.id;
+        } else if (corpusParts.length > 0) {
+          const matchedSource = corpusParts.find(
+            (c) =>
+              (srcUrl && c.url.trim().toLowerCase() === srcUrl.toLowerCase()) ||
+              c.name.trim().toLowerCase() === srcName.toLowerCase()
+          );
+          if (matchedSource) {
+            finalSourceName = matchedSource.name;
+            finalSourceUrl = matchedSource.url;
+            finalSourceId = matchedSource.id;
+          }
         }
 
         const diff = ["easy", "medium", "hard", "expert"].includes(rawQ.difficulty) ? rawQ.difficulty : difficulty;
@@ -2067,12 +2306,12 @@ ${useTopicLockedMode ? "" : `\nالمصادر الشيعية المعتمدة ا
           options: cleanOptions,
           difficulty: diff,
           points: pointByDiff[diff] || 40,
-          imageUrl: "", // Never attach random/auto-generated images to text questions
+          imageUrl: "",
           source: finalSourceName,
           sourceName: finalSourceName,
           sourceUrl: finalSourceUrl,
           sourceId: finalSourceId || undefined,
-          volumePageOrHadith: String(rawQ.volumePageOrHadith || "").trim() || `تخصص: ${cleanCategoryName}`,
+          volumePageOrHadith: vol || `تخصص: ${cleanCategoryName}`,
           originalExcerpt: excerpt,
           hint: String(rawQ.hint || "").trim(),
           needsManualVerification: needsManual,
@@ -2085,27 +2324,34 @@ ${useTopicLockedMode ? "" : `\nالمصادر الشيعية المعتمدة ا
         return res.json({
           insufficientSource: true,
           message:
-            parsed.insufficientReason ||
+            parsed?.insufficientReason ||
             `تعذر توليد أسئلة جديدة مطابقة لموضوع القسم «${cleanCategoryName}» دون تكرار.`,
           questions: [],
         });
       }
 
       return res.json({
-        insufficientSource: Boolean(parsed.insufficientSource),
-        message: parsed.insufficientReason || "",
+        insufficientSource: Boolean(parsed?.insufficientSource),
+        message: parsed?.insufficientReason || "",
         questions: validQuestions,
       });
     } catch (err: any) {
-      console.error("[AI GENERATE] error:", err);
-      const status = isRetryableGeminiError(err)
-        ? String(err?.message || "").includes("429")
-          ? 429
-          : 503
-        : 500;
-      return res.status(status).json({ error: formatGeminiErrorMessage(err) });
+      if (isGeminiKeyError(err)) {
+        console.info("[AI GENERATE] Gemini API key rejected (API_KEY_INVALID / PERMISSION_DENIED). Update GEMINI_API_KEY in Settings > Secrets.");
+      } else {
+        console.warn("[AI GENERATE] warning:", err?.message || err);
+      }
+      const status = getGeminiHttpStatus(err);
+      return res.status(status).json({
+        error: formatGeminiErrorMessage(err),
+        details: String(err?.message || err || ""),
+      });
     }
   });
+
+  // =========================================================================
+  // AI SUPPORT ROUTES (OPTIONS, HINTS, REPHRASE, BULK PARSE)
+  // =========================================================================
 
   app.post("/api/ai/generate-options", requireAdminAuth, async (req, res) => {
     const ai = getAiClient();
@@ -2120,26 +2366,24 @@ ${useTopicLockedMode ? "" : `\nالمصادر الشيعية المعتمدة ا
     }
 
     try {
-      const response = await callGeminiWithRetry(() =>
-        ai.models.generateContent({
-          model: "gemini-4-hydrogen",
-          contents: `أنت محرر مسابقات ثقافية إسلامية رصينة. للسؤال التالي وإجابته الصحيحة، أنشئ خيارين خاطئين منطقيين ومتقاربين في السياق الثقافي/الشيعي باللغة العربية الفصحى، ثم أعد مصفوفة JSON مكونة من 3 نصوص (الإجابة الصحيحة + الخياران الخاطئان).\nالسؤال: "${question}"\nالإجابة الصحيحة: "${answer}"`,
-          config: {
-            responseMimeType: "application/json",
-            responseSchema: {
-              type: Type.ARRAY,
-              items: { type: Type.STRING },
-            },
+      const response = await generateContentWithModelFallback(ai, (modelName) => ({
+        model: modelName,
+        contents: `أنت محرر مسابقات ثقافية إسلامية رصينة. للسؤال التالي وإجابته الصحيحة، أنشئ خيارين خاطئين منطقيين ومتقاربين في السياق الثقافي/الشيعي باللغة العربية الفصحى، ثم أعد مصفوفة JSON مكونة من 3 نصوص (الإجابة الصحيحة + الخياران الخاطئان).\nالسؤال: "${question}"\nالإجابة الصحيحة: "${answer}"`,
+        config: {
+          responseMimeType: "application/json",
+          responseSchema: {
+            type: Type.ARRAY,
+            items: { type: Type.STRING },
           },
-        })
-      );
+        },
+      }));
       const parsed = safeJsonParse(response.text || "[]");
       const list = Array.isArray(parsed) ? parsed.map(String) : [];
       if (!list.includes(answer)) list.unshift(answer);
       const unique = Array.from(new Set(list)).slice(0, 3);
       return res.json({ options: unique.sort(() => 0.5 - Math.random()) });
     } catch (err: any) {
-      return res.status(500).json({ error: formatGeminiErrorMessage(err) || "تعذر توليد الخيارات." });
+      return res.status(getGeminiHttpStatus(err)).json({ error: formatGeminiErrorMessage(err) || "تعذر توليد الخيارات." });
     }
   });
 
@@ -2154,15 +2398,13 @@ ${useTopicLockedMode ? "" : `\nالمصادر الشيعية المعتمدة ا
     }
 
     try {
-      const response = await callGeminiWithRetry(() =>
-        ai.models.generateContent({
-          model: "gemini-4-hydrogen",
-          contents: `أنشئ تلميحاً عربياً موجزاً (سطر واحد، أقل من 15 كلمة) يساعد المتسابق على تذكر الإجابة دون ذكر الإجابة أو جذرها صراحة.\nالسؤال: "${question}"\nالإجابة: "${answer}"${sourceExcerpt ? `\nالمقتبس المعتمد: "${sourceExcerpt}"` : ""}`,
-        })
-      );
+      const response = await generateContentWithModelFallback(ai, (modelName) => ({
+        model: modelName,
+        contents: `أنشئ تلميحاً عربياً موجزاً (سطر واحد، أقل من 15 كلمة) يساعد المتسابق على تذكر الإجابة دون ذكر الإجابة أو جذرها صراحة.\nالسؤال: "${question}"\nالإجابة: "${answer}"${sourceExcerpt ? `\nالمقتبس المعتمد: "${sourceExcerpt}"` : ""}`,
+      }));
       return res.json({ hint: (response.text || "").trim() || "استحضر السياق التاريخي والمصدر المعتمد للسؤال." });
     } catch (err: any) {
-      return res.status(500).json({ error: formatGeminiErrorMessage(err) || "تعذر توليد التلميح." });
+      return res.status(getGeminiHttpStatus(err)).json({ error: formatGeminiErrorMessage(err) || "تعذر توليد التلميح." });
     }
   });
 
@@ -2177,15 +2419,13 @@ ${useTopicLockedMode ? "" : `\nالمصادر الشيعية المعتمدة ا
         type === "question"
           ? `أعد صياغة هذا السؤال بأسلوب عربي فصيح واضح وجذاب لمسابقة ثقافية تلفزيونية مع الحفاظ التام على المعنى العلمي والمصدرية دون زيادة أو تحريف:\n"${text}"`
           : `أعد صياغة هذه الإجابة بعبارة علمية عربية دقيقة وموجزة:\n"${text}"`;
-      const response = await callGeminiWithRetry(() =>
-        ai.models.generateContent({
-          model: "gemini-4-hydrogen",
-          contents: prompt,
-        })
-      );
+      const response = await generateContentWithModelFallback(ai, (modelName) => ({
+        model: modelName,
+        contents: prompt,
+      }));
       return res.json({ text: (response.text || "").trim() || text });
     } catch (err: any) {
-      return res.status(500).json({ error: formatGeminiErrorMessage(err) || "تعذر إعادة الصياغة." });
+      return res.status(getGeminiHttpStatus(err)).json({ error: formatGeminiErrorMessage(err) || "تعذر إعادة الصياغة." });
     }
   });
 
@@ -2200,34 +2440,32 @@ ${useTopicLockedMode ? "" : `\nالمصادر الشيعية المعتمدة ا
     }
 
     try {
-      const response = await callGeminiWithRetry(() =>
-        ai.models.generateContent({
-          model: "gemini-4-hydrogen",
-          contents: `استخرج الأسئلة والأجوبة من النص المرفق كما وردت دون اختلاق أي معلومة خارج النص.\nاسم المصدر: ${sourceName || "إدخال إداري موثق"}\nالرابط: ${sourceUrl || ""}\nالمستوى الافتراضي: ${defaultDifficulty}\nالنص:\n${rawText.substring(0, 20000)}`,
-          config: {
-            responseMimeType: "application/json",
-            responseSchema: {
-              type: Type.ARRAY,
-              items: {
-                type: Type.OBJECT,
-                properties: {
-                  text: { type: Type.STRING },
-                  answer: { type: Type.STRING },
-                  questionType: { type: Type.STRING },
-                  difficulty: { type: Type.STRING },
-                  options: { type: Type.ARRAY, items: { type: Type.STRING } },
-                  originalExcerpt: { type: Type.STRING },
-                },
-                required: ["text", "answer"],
+      const response = await generateContentWithModelFallback(ai, (modelName) => ({
+        model: modelName,
+        contents: `استخرج الأسئلة والأجوبة من النص المرفق كما وردت دون اختلاق أي معلومة خارج النص.\nاسم المصدر: ${sourceName || "إدخال إداري موثق"}\nالرابط: ${sourceUrl || ""}\nالمستوى الافتراضي: ${defaultDifficulty}\nالنص:\n${rawText.substring(0, 20000)}`,
+        config: {
+          responseMimeType: "application/json",
+          responseSchema: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                text: { type: Type.STRING },
+                answer: { type: Type.STRING },
+                questionType: { type: Type.STRING },
+                difficulty: { type: Type.STRING },
+                options: { type: Type.ARRAY, items: { type: Type.STRING } },
+                originalExcerpt: { type: Type.STRING },
               },
+              required: ["text", "answer"],
             },
           },
-        })
-      );
+        },
+      }));
       const parsed = safeJsonParse(response.text || "[]");
       return res.json({ questions: Array.isArray(parsed) ? parsed : [] });
     } catch (err: any) {
-      return res.status(500).json({ error: formatGeminiErrorMessage(err) || "فشل تحليل النص المجمع." });
+      return res.status(getGeminiHttpStatus(err)).json({ error: formatGeminiErrorMessage(err) || "فشل تحليل النص المجمع." });
     }
   });
 

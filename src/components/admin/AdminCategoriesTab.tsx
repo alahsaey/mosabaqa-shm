@@ -18,6 +18,10 @@ import {
   CheckCircle2,
   RotateCcw,
   Target,
+  Pause,
+  Play,
+  Layers,
+  StopCircle,
 } from 'lucide-react';
 import { ApprovedSource, Category, QuestionDifficulty, QuestionType, ScoringSettings } from '../../types';
 import { dataService, DBGroup, formatFriendlyArabicError, isNetworkOrOfflineError } from '../../lib/dataService';
@@ -70,6 +74,27 @@ export const AdminCategoriesTab: React.FC<AdminCategoriesTabProps> = ({
   const [regenMode, setRegenMode] = useState<'replace' | 'append'>('replace');
   const [regenBusy, setRegenBusy] = useState(false);
   const [regenProgress, setRegenProgress] = useState('');
+  const [regenError, setRegenError] = useState<string | null>(null);
+
+  // Bulk All-Categories Sequential Generator state
+  const [bulkModalOpen, setBulkModalOpen] = useState(false);
+  const [bulkScope, setBulkScope] = useState<'empty' | 'all'>('empty');
+  const [bulkStatus, setBulkStatus] = useState<'idle' | 'running' | 'paused' | 'completed' | 'cancelled'>('idle');
+  const [bulkCurrentIndex, setBulkCurrentIndex] = useState(0);
+  const [bulkTotalCount, setBulkTotalCount] = useState(0);
+  const [bulkCurrentCatName, setBulkCurrentCatName] = useState('');
+  const [bulkSubStatus, setBulkSubStatus] = useState('');
+  const [bulkGeneratedTotal, setBulkGeneratedTotal] = useState(0);
+  const [bulkSucceededCount, setBulkSucceededCount] = useState(0);
+  const [bulkFailedItems, setBulkFailedItems] = useState<
+    Array<{ categoryId: string; categoryName: string; error: string }>
+  >([]);
+  const [bulkLogs, setBulkLogs] = useState<
+    Array<{ categoryName: string; status: 'success' | 'error'; count?: number; note: string }>
+  >([]);
+  const [bulkConfigError, setBulkConfigError] = useState<string | null>(null);
+  const bulkCancelRef = useRef(false);
+  const bulkPauseRef = useRef(false);
 
   // Reset single category questions state
   const [resetTargetCat, setResetTargetCat] = useState<Category | null>(null);
@@ -197,14 +222,15 @@ export const AdminCategoriesTab: React.FC<AdminCategoriesTabProps> = ({
     }
   };
 
-  // Strict Domain-Locked regeneration for a single category (replaces off-topic questions with balanced 20/40/60 set)
+  // Strict Domain-Locked regeneration for a single category (replaces or appends balanced 20/40/60 set)
   const handleConfirmRegenerateCategoryQuestions = async () => {
     if (!regenTargetCat || regenBusy) return;
     const cat = regenTargetCat;
     setRegenBusy(true);
+    setRegenError(null);
     setMessage(null);
     setErrorBanner(null);
-    setRegenProgress(`جاري توليد 12 سؤالاً متخصصاً ومقفولاً على «${cat.name}» (20 / 40 / 60 نقطة)...`);
+    setRegenProgress(`جاري توليد 9 أسئلة مركّزة ومقفولة على «${cat.name}» (3×20 + 3×40 + 3×60 نقطة)...`);
 
     try {
       const existingList = regenMode === 'append' ? (cat.questions || []).map((q) => q.text) : [];
@@ -212,7 +238,7 @@ export const AdminCategoriesTab: React.FC<AdminCategoriesTabProps> = ({
         category: cat,
         approvedSources: sources,
         scoringSettings,
-        tierDistribution: { easy: 4, medium: 4, hard: 4 },
+        tierDistribution: { easy: 3, medium: 3, hard: 3 },
         existingQuestions: existingList,
         autoApproveVerifiedAI: true,
       });
@@ -228,35 +254,39 @@ export const AdminCategoriesTab: React.FC<AdminCategoriesTabProps> = ({
         await questionHistoryService.removeQuestionIdsFromHistory(deletedIds);
       }
 
-      setRegenProgress(`جاري حفظ ${res.questions.length} سؤالاً جديداً بدقة في قسم «${cat.name}»...`);
-      for (const q of res.questions) {
-        await dataService.addQuestion(cat.id, {
-          text: q.text,
-          answer: q.answer,
-          points: q.points,
-          questionType: q.questionType || 'multiple_choice',
-          difficulty: q.difficulty || 'medium',
-          options: q.options,
-          imageUrl: '', // Strictly never attach random images to text questions
-          source: q.sourceName || `مراجع ${cat.name}`,
-          sourceName: q.sourceName || `مراجع ${cat.name}`,
-          sourceUrl: q.sourceUrl || '',
-          sourceId: q.sourceId,
-          volumePageOrHadith: q.volumePageOrHadith || cat.name,
-          originalExcerpt: q.originalExcerpt || '',
-          hint: q.hint || '',
-          needsManualVerification: Boolean(q.needsManualVerification),
-          verificationNote: q.verificationNote || '',
-          reviewStatus: 'approved',
-        });
-      }
+      setRegenProgress(`جاري حفظ ${res.questions.length} سؤالاً بدفعة واحدة (Firestore + LocalStorage)...`);
+      const preparedQuestions = res.questions.map((q) => ({
+        text: q.text,
+        answer: q.answer,
+        points: q.points,
+        questionType: q.questionType || 'multiple_choice',
+        difficulty: q.difficulty || 'medium',
+        options: q.options,
+        imageUrl: '', // Strictly never attach random images to text questions
+        source: q.sourceName || `مراجع ${cat.name}`,
+        sourceName: q.sourceName || `مراجع ${cat.name}`,
+        sourceUrl: q.sourceUrl || '',
+        sourceId: q.sourceId,
+        volumePageOrHadith: q.volumePageOrHadith || cat.name,
+        originalExcerpt: q.originalExcerpt || '',
+        hint: q.hint || '',
+        needsManualVerification: Boolean(q.needsManualVerification),
+        verificationNote: q.verificationNote || '',
+        reviewStatus: 'approved' as const,
+      }));
 
-      await dataService.logActivity({
-        action: regenMode === 'replace' ? 'إعادة توليد أسئلة قسم بدقة (استبدال كامل)' : 'توليد دفعة أسئلة دقيقة لقسم',
-        targetType: 'question',
-        targetName: `${cat.name} (${res.questions.length} سؤال 20/40/60)`,
-        actorEmail,
-      });
+      await dataService.addQuestionsBatch(cat.id, preparedQuestions, regenMode === 'replace');
+
+      try {
+        await dataService.logActivity({
+          action: regenMode === 'replace' ? 'إعادة توليد أسئلة قسم بدقة (استبدال كامل)' : 'توليد دفعة أسئلة دقيقة لقسم',
+          targetType: 'question',
+          targetName: `${cat.name} (${res.questions.length} سؤال 20/40/60)`,
+          actorEmail,
+        });
+      } catch {
+        // Non-blocking activity log
+      }
 
       setMessage(
         `تم ${regenMode === 'replace' ? 'استبدال وتوليد' : 'توليد وإضافة'} ${res.questions.length} سؤالاً متخصصاً ومقفولاً بدقة على قسم «${cat.name}» (موزعة بين 20 / 40 / 60 نقطة) بنجاح.`
@@ -264,10 +294,265 @@ export const AdminCategoriesTab: React.FC<AdminCategoriesTabProps> = ({
       setRecentlyResetCat(null);
       setRegenTargetCat(null);
     } catch (err: any) {
-      setErrorBanner(formatFriendlyArabicError(err, `حدث خطأ أثناء إعادة توليد أسئلة قسم «${cat.name}».`));
+      const friendly = formatFriendlyArabicError(err, `حدث خطأ أثناء إعادة توليد أسئلة قسم «${cat.name}».`);
+      setRegenError(friendly);
+      setErrorBanner(friendly);
     } finally {
       setRegenBusy(false);
       setRegenProgress('');
+    }
+  };
+
+  // Helper to sleep safely while honoring pause/cancel signals during Bulk Sequential Generation
+  const waitWithPauseAndCancel = async (ms: number): Promise<'ok' | 'cancelled'> => {
+    let elapsed = 0;
+    const step = 150;
+    while (elapsed < ms || bulkPauseRef.current) {
+      if (bulkCancelRef.current) return 'cancelled';
+      await new Promise((resolve) => setTimeout(resolve, step));
+      if (!bulkPauseRef.current) {
+        elapsed += step;
+      }
+    }
+    return bulkCancelRef.current ? 'cancelled' : 'ok';
+  };
+
+  const openBulkGeneratorModal = () => {
+    const emptyCount = categories.filter((c) => (c.questions || []).length === 0).length;
+    setBulkScope(emptyCount > 0 ? 'empty' : 'all');
+    setBulkStatus('idle');
+    setBulkCurrentIndex(0);
+    setBulkTotalCount(0);
+    setBulkCurrentCatName('');
+    setBulkSubStatus('');
+    setBulkGeneratedTotal(0);
+    setBulkSucceededCount(0);
+    setBulkFailedItems([]);
+    setBulkLogs([]);
+    setBulkConfigError(null);
+    bulkCancelRef.current = false;
+    bulkPauseRef.current = false;
+    setBulkModalOpen(true);
+  };
+
+  const handleToggleBulkPause = () => {
+    if (bulkStatus === 'running') {
+      bulkPauseRef.current = true;
+      setBulkStatus('paused');
+      setBulkSubStatus('تم الإيقاف المؤقت — اضغط «استئناف» للمتابعة من نفس القسم أو «إلغاء» للتوقف.');
+    } else if (bulkStatus === 'paused') {
+      bulkPauseRef.current = false;
+      setBulkStatus('running');
+      setBulkSubStatus('جاري استئناف التوليد المتسلسل...');
+    }
+  };
+
+  const handleCancelBulkGeneration = () => {
+    bulkCancelRef.current = true;
+    bulkPauseRef.current = false;
+    setBulkSubStatus('جاري الإيقاف بأمان مع الاحتفاظ بجميع الأسئلة المحفوظة...');
+  };
+
+  // Sequential Queue Bulk Generator (9 focused Qs/category: 3×20 + 3×40 + 3×60, 2s delay, auto-retry ×2)
+  const handleStartBulkGeneration = async () => {
+    if (bulkStatus === 'running' || bulkStatus === 'paused') return;
+
+    const targetCategories =
+      bulkScope === 'empty'
+        ? categories.filter((c) => (c.questions || []).length === 0)
+        : [...categories];
+
+    if (targetCategories.length === 0) {
+      setBulkConfigError('لا توجد أقسام فارغة حالياً. يمكنك اختيار «توليد لجميع الأقسام» لزيادة مخزون الأسئلة.');
+      return;
+    }
+
+    setBulkConfigError(null);
+    bulkCancelRef.current = false;
+    bulkPauseRef.current = false;
+    setBulkStatus('running');
+    setBulkTotalCount(targetCategories.length);
+    setBulkCurrentIndex(0);
+    setBulkGeneratedTotal(0);
+    setBulkSucceededCount(0);
+    setBulkFailedItems([]);
+    setBulkLogs([]);
+
+    let totalQsSaved = 0;
+    let totalCatsSucceeded = 0;
+    const failedAccumulator: Array<{ categoryId: string; categoryName: string; error: string }> = [];
+
+    for (let idx = 0; idx < targetCategories.length; idx++) {
+      // Wait if paused, exit if cancelled before starting next category
+      const gate = await waitWithPauseAndCancel(0);
+      if (gate === 'cancelled') break;
+
+      const cat = targetCategories[idx];
+      setBulkCurrentIndex(idx + 1);
+      setBulkCurrentCatName(cat.name);
+
+      let succeeded = false;
+      let lastCatError: any = null;
+      const maxAttempts = 3; // 1 initial attempt + 2 automatic retries
+
+      for (let attempt = 0; attempt < maxAttempts; attempt++) {
+        if (bulkCancelRef.current) break;
+
+        try {
+          setBulkSubStatus(
+            attempt === 0
+              ? `جاري توليد 9 أسئلة مركّزة لقسم «${cat.name}» (3×20 + 3×40 + 3×60 نقطة)...`
+              : `إعادة المحاولة التلقائية (${attempt}/2) لقسم «${cat.name}»...`
+          );
+
+          const existingList = (cat.questions || []).map((q) => q.text);
+          const res = await aiService.generateQuestionsForCategory({
+            category: cat,
+            approvedSources: sources,
+            scoringSettings,
+            tierDistribution: { easy: 3, medium: 3, hard: 3 },
+            existingQuestions: existingList,
+            autoApproveVerifiedAI: true,
+          });
+
+          if (!res.questions || res.questions.length === 0) {
+            throw new Error(res.message || `لم يُرجع الذكاء الاصطناعي أسئلة جديدة لقسم «${cat.name}».`);
+          }
+
+          setBulkSubStatus(`جاري حفظ ${res.questions.length} سؤالاً لقسم «${cat.name}» في قاعدة البيانات...`);
+          const prepared = res.questions.map((q) => ({
+            text: q.text,
+            answer: q.answer,
+            points: q.points,
+            questionType: q.questionType || 'multiple_choice',
+            difficulty: q.difficulty || 'medium',
+            options: q.options,
+            imageUrl: '',
+            source: q.sourceName || `مراجع ${cat.name}`,
+            sourceName: q.sourceName || `مراجع ${cat.name}`,
+            sourceUrl: q.sourceUrl || '',
+            sourceId: q.sourceId,
+            volumePageOrHadith: q.volumePageOrHadith || cat.name,
+            originalExcerpt: q.originalExcerpt || '',
+            hint: q.hint || '',
+            needsManualVerification: Boolean(q.needsManualVerification),
+            verificationNote: q.verificationNote || '',
+            reviewStatus: 'approved' as const,
+          }));
+
+          await dataService.addQuestionsBatch(cat.id, prepared, false);
+
+          totalQsSaved += prepared.length;
+          totalCatsSucceeded += 1;
+          setBulkGeneratedTotal(totalQsSaved);
+          setBulkSucceededCount(totalCatsSucceeded);
+          setBulkLogs((prev) => [
+            {
+              categoryName: cat.name,
+              status: 'success',
+              count: prepared.length,
+              note: `تم توليد وحفظ ${prepared.length} سؤالاً بنجاح.`,
+            },
+            ...prev,
+          ]);
+          succeeded = true;
+          break;
+        } catch (err: any) {
+          lastCatError = err;
+          const rawErrStr = String(err?.message || err || '').toLowerCase();
+          const isFatalKeyOrSessionError =
+            rawErrStr.includes('api_key_invalid') ||
+            rawErrStr.includes('api key not valid') ||
+            rawErrStr.includes('settings > secrets') ||
+            rawErrStr.includes('vite_gemini_api_key') ||
+            rawErrStr.includes('غير مضبوط') ||
+            rawErrStr.includes('401') ||
+            rawErrStr.includes('انتهت صلاحية الجلسة');
+
+          if (isFatalKeyOrSessionError) {
+            break;
+          }
+
+          if (attempt < maxAttempts - 1 && !bulkCancelRef.current) {
+            const retryWaitMs = 2500 * (attempt + 1);
+            setBulkSubStatus(
+              `تعثر قسم «${cat.name}»، سيتم إعادة المحاولة تلقائياً (${attempt + 1}/2) خلال ${(retryWaitMs / 1000).toFixed(1)} ث...`
+            );
+            const waitRes = await waitWithPauseAndCancel(retryWaitMs);
+            if (waitRes === 'cancelled') break;
+          }
+        }
+      }
+
+      if (bulkCancelRef.current) break;
+
+      if (!succeeded) {
+        const errMsg = formatFriendlyArabicError(
+          lastCatError,
+          `تعذر توليد أسئلة قسم «${cat.name}» بعد 3 محاولات.`
+        );
+        failedAccumulator.push({
+          categoryId: cat.id,
+          categoryName: cat.name,
+          error: errMsg,
+        });
+        setBulkFailedItems([...failedAccumulator]);
+        setBulkLogs((prev) => [
+          {
+            categoryName: cat.name,
+            status: 'error',
+            note: errMsg,
+          },
+          ...prev,
+        ]);
+
+        const fatalLower = String(lastCatError?.message || lastCatError || '').toLowerCase();
+        if (
+          fatalLower.includes('api_key_invalid') ||
+          fatalLower.includes('api key not valid') ||
+          fatalLower.includes('settings > secrets') ||
+          fatalLower.includes('vite_gemini_api_key') ||
+          fatalLower.includes('غير مضبوط') ||
+          fatalLower.includes('401') ||
+          fatalLower.includes('انتهت صلاحية الجلسة')
+        ) {
+          setBulkConfigError(errMsg);
+          break;
+        }
+      }
+
+      // 2-second safe rate-limit gap before moving to next category
+      if (idx < targetCategories.length - 1 && !bulkCancelRef.current) {
+        setBulkSubStatus('استراحة حماية ذكية (2 ثانية) قبل القسم التالي لمنع تجاوز حدود Gemini API...');
+        const cooldownRes = await waitWithPauseAndCancel(2000);
+        if (cooldownRes === 'cancelled') break;
+      }
+    }
+
+    const wasCancelled = bulkCancelRef.current;
+    setBulkStatus(wasCancelled ? 'cancelled' : 'completed');
+    setBulkSubStatus(
+      wasCancelled
+        ? `تم إيقاف التوليد مع الاحتفاظ بـ ${totalQsSaved} سؤالاً في ${totalCatsSucceeded} أقسام.`
+        : `اكتمل التوليد الشامل: ${totalQsSaved} سؤالاً عبر ${totalCatsSucceeded} من ${targetCategories.length} قسم.`
+    );
+
+    if (totalQsSaved > 0) {
+      try {
+        await dataService.logActivity({
+          action: wasCancelled ? 'توليد شامل متوقف جزئياً للأقسام' : 'توليد أسئلة كافة الأقسام دفعة واحدة',
+          targetType: 'question',
+          targetName: `${totalQsSaved} سؤال عبر ${totalCatsSucceeded} قسم`,
+          actorEmail,
+        });
+      } catch {
+        // Non-blocking activity log
+      }
+      setMessage(
+        `تم توليد وحفظ ${totalQsSaved} سؤالاً عبر ${totalCatsSucceeded} قسم${
+          failedAccumulator.length > 0 ? ` (تعثر ${failedAccumulator.length} أقسام)` : ''
+        } بنجاح.`
+      );
     }
   };
 
@@ -552,14 +837,26 @@ export const AdminCategoriesTab: React.FC<AdminCategoriesTabProps> = ({
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={openNewModal}
-          className="px-5 py-2.5 bg-[#0B192C] hover:bg-[#13253E] text-white text-xs font-bold rounded-xl flex items-center gap-2 cursor-pointer"
-        >
-          <Plus className="w-4 h-4 text-[#C9A24D]" />
-          <span>إضافة قسم جديد</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            disabled={categories.length === 0 || regenBusy}
+            onClick={openBulkGeneratorModal}
+            className="px-4 sm:px-5 py-2.5 bg-[#C9A24D] hover:bg-[#D9B768] disabled:opacity-50 text-[#0B192C] text-xs font-extrabold rounded-xl flex items-center gap-2 shadow-sm cursor-pointer transition-colors"
+          >
+            <Layers className="w-4 h-4 shrink-0" />
+            <span>توليد أسئلة كافة الأقسام دفعة واحدة ✨</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={openNewModal}
+            className="px-5 py-2.5 bg-[#0B192C] hover:bg-[#13253E] text-white text-xs font-bold rounded-xl flex items-center gap-2 cursor-pointer"
+          >
+            <Plus className="w-4 h-4 text-[#C9A24D]" />
+            <span>إضافة قسم جديد</span>
+          </button>
+        </div>
       </div>
 
       {message && (
@@ -575,6 +872,7 @@ export const AdminCategoriesTab: React.FC<AdminCategoriesTabProps> = ({
                 onClick={() => {
                   const freshCat = categories.find((c) => c.id === recentlyResetCat.id) || recentlyResetCat;
                   setRegenMode('replace');
+                  setRegenError(null);
                   setRegenTargetCat(freshCat);
                 }}
                 className="px-3.5 py-1.5 rounded-lg bg-[#0B192C] hover:bg-[#13253E] text-[#F4D98E] border border-[#C9A24D]/50 text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
@@ -637,18 +935,18 @@ export const AdminCategoriesTab: React.FC<AdminCategoriesTabProps> = ({
             </span>
           ))}
         </div>
-        <div className="flex gap-2 max-w-md">
+        <div className="flex flex-col sm:flex-row sm:items-center gap-2 w-full max-w-md">
           <input
             type="text"
             value={newGroupName}
             onChange={(e) => setNewGroupName(e.target.value)}
             placeholder="اسم مجموعة جديدة (مثال: الفقه والعقائد)"
-            className="flex-1 px-3.5 py-2 rounded-xl bg-[#FAF7F2] border border-[#E6DFD1] text-xs font-semibold focus:outline-none focus:border-[#C9A24D]"
+            className="w-full min-w-0 sm:flex-1 px-3.5 py-2.5 rounded-xl bg-[#FAF7F2] border border-[#E6DFD1] text-xs font-semibold focus:outline-none focus:border-[#C9A24D]"
           />
           <button
             type="button"
             onClick={handleAddGroup}
-            className="px-4 py-2 bg-[#0B192C] text-white rounded-xl text-xs font-bold cursor-pointer"
+            className="w-full sm:w-auto shrink-0 px-4 py-2.5 bg-[#0B192C] hover:bg-[#13253E] text-white rounded-xl text-xs font-bold cursor-pointer"
           >
             إضافة
           </button>
@@ -775,6 +1073,7 @@ export const AdminCategoriesTab: React.FC<AdminCategoriesTabProps> = ({
                     disabled={regenBusy}
                     onClick={() => {
                       setRegenMode('replace');
+                      setRegenError(null);
                       setRegenTargetCat(cat);
                     }}
                     className={`w-full px-3 py-2 rounded-xl disabled:opacity-50 text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
@@ -1364,7 +1663,7 @@ export const AdminCategoriesTab: React.FC<AdminCategoriesTabProps> = ({
                     استبدال الأسئلة الحالية بالكامل (موصى به لإزالة الأسئلة الخاطئة)
                   </div>
                   <div className={`text-[11px] mt-1 ${regenMode === 'replace' ? 'text-slate-300' : 'text-slate-600'}`}>
-                    يحذف الأسئلة السابقة غير المتوافقة ويولّد 12 سؤالاً جديداً متدرجاً (4×20 + 4×40 + 4×60 نقطة) حصراً في «{regenTargetCat.name}».
+                    يحذف الأسئلة السابقة غير المتوافقة ويولّد 9 أسئلة مركّزة متدرجة (3×20 + 3×40 + 3×60 نقطة) حصراً في «{regenTargetCat.name}».
                   </div>
                 </button>
 
@@ -1378,9 +1677,9 @@ export const AdminCategoriesTab: React.FC<AdminCategoriesTabProps> = ({
                       : 'bg-[#FAF7F2] text-[#0B192C] border-[#E6DFD1]'
                   }`}
                 >
-                  <div className="text-xs font-extrabold">إضافة 12 سؤالاً جديداً مع الإبقاء على الحالية</div>
+                  <div className="text-xs font-extrabold">إضافة 9 أسئلة جديدة مع الإبقاء على الحالية</div>
                   <div className={`text-[11px] mt-1 ${regenMode === 'append' ? 'text-slate-300' : 'text-slate-600'}`}>
-                    يضيف 12 سؤالاً جديداً متدرجاً (20 / 40 / 60 نقطة) مقفولاً على القسم دون حذف الموجود.
+                    يضيف 9 أسئلة جديدة مركّزة (3×20 + 3×40 + 3×60 نقطة) مقفولة على القسم دون حذف الموجود.
                   </div>
                 </button>
               </div>
@@ -1391,13 +1690,26 @@ export const AdminCategoriesTab: React.FC<AdminCategoriesTabProps> = ({
                   <span>{regenProgress}</span>
                 </div>
               )}
+
+              {regenError && (
+                <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-900 text-xs font-bold flex items-start gap-2.5">
+                  <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                  <div className="space-y-1 leading-relaxed">
+                    <div>تعذر إتمام التوليد:</div>
+                    <div className="font-semibold text-[11px] text-rose-800 break-words">{regenError}</div>
+                  </div>
+                </div>
+              )}
             </div>
 
             <div className="p-4 sm:p-5 bg-[#FAF7F2] border-t border-[#E6DFD1] flex justify-end gap-2 shrink-0">
               <button
                 type="button"
                 disabled={regenBusy}
-                onClick={() => setRegenTargetCat(null)}
+                onClick={() => {
+                  setRegenTargetCat(null);
+                  setRegenError(null);
+                }}
                 className="px-4 py-2.5 rounded-xl border border-[#E6DFD1] bg-white text-xs font-bold text-slate-700 disabled:opacity-45 cursor-pointer"
               >
                 إلغاء
@@ -1411,6 +1723,274 @@ export const AdminCategoriesTab: React.FC<AdminCategoriesTabProps> = ({
                 {regenBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Target className="w-4 h-4" />}
                 <span>{regenBusy ? 'جاري التوليد والحفظ...' : 'بدء التوليد الدقيق الآن'}</span>
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Bulk All-Categories Sequential Generator Modal */}
+      {bulkModalOpen && (
+        <div className="fixed inset-0 z-[9997] flex items-center justify-center p-3 sm:p-6 bg-[#07111E]/85">
+          <div className="w-[95vw] max-w-xl max-h-[90dvh] flex flex-col bg-white rounded-3xl border border-[#E6DFD1] shadow-2xl overflow-hidden text-right">
+            <div className="p-4 sm:p-5 bg-[#0B192C] text-white flex items-center justify-between shrink-0">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <Layers className="w-5 h-5 text-[#C9A24D] shrink-0" />
+                <h3 className="font-display font-extrabold text-base sm:text-lg truncate">
+                  توليد أسئلة كافة الأقسام دفعة واحدة ✨
+                </h3>
+              </div>
+              <button
+                type="button"
+                disabled={bulkStatus === 'running' || bulkStatus === 'paused'}
+                onClick={() => setBulkModalOpen(false)}
+                className="p-2 min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl bg-white/10 hover:bg-white/20 disabled:opacity-35 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-4 sm:p-6 space-y-4 flex-1 min-h-0 overflow-y-auto custom-scrollbar">
+              {bulkStatus === 'idle' && (
+                <>
+                  <div className="p-4 rounded-2xl bg-[#FAF7F2] border border-[#E6DFD1] space-y-1.5">
+                    <div className="text-xs font-extrabold text-[#9B7729]">
+                      نظام الطابور المتسلسل الذكي (حماية من حظر الطلبات 429)
+                    </div>
+                    <p className="text-xs text-slate-600 leading-relaxed">
+                      يتم توليد <strong className="text-[#0B192C]">9 أسئلة مركّزة</strong> لكل قسم في كل دورة (3×20 + 3×40 + 3×60 نقطة) مقفولة 100% على موضوع القسم، بالتتابع قسماً تلو الآخر مع فاصل زمني 2 ثانية وإعادة محاولة تلقائية مرتين عند تعثر أي قسم.
+                    </p>
+                  </div>
+
+                  <div className="space-y-2.5">
+                    <label className="text-xs font-bold text-[#0B192C] block">نطاق التوليد المطلوب:</label>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setBulkScope('empty');
+                        setBulkConfigError(null);
+                      }}
+                      className={`w-full p-3.5 rounded-xl border text-right transition-colors cursor-pointer ${
+                        bulkScope === 'empty'
+                          ? 'bg-[#0B192C] text-white border-[#C9A24D]'
+                          : 'bg-[#FAF7F2] text-[#0B192C] border-[#E6DFD1]'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-extrabold">توليد للأقسام الفارغة فقط (موصى به)</span>
+                        <span
+                          className={`px-2 py-0.5 rounded-md text-[11px] font-mono font-bold ${
+                            bulkScope === 'empty'
+                              ? 'bg-[#C9A24D] text-[#0B192C]'
+                              : 'bg-white text-[#0B192C] border border-[#E6DFD1]'
+                          }`}
+                        >
+                          {categories.filter((c) => (c.questions || []).length === 0).length} قسم
+                        </span>
+                      </div>
+                      <div
+                        className={`text-[11px] mt-1 ${
+                          bulkScope === 'empty' ? 'text-slate-300' : 'text-slate-600'
+                        }`}
+                      >
+                        يملأ جميع الأقسام التي لا تحتوي على أسئلة حالياً بمخزون فوري (9 أسئلة مركّزة لكل قسم).
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setBulkScope('all');
+                        setBulkConfigError(null);
+                      }}
+                      className={`w-full p-3.5 rounded-xl border text-right transition-colors cursor-pointer ${
+                        bulkScope === 'all'
+                          ? 'bg-[#0B192C] text-white border-[#C9A24D]'
+                          : 'bg-[#FAF7F2] text-[#0B192C] border-[#E6DFD1]'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-extrabold">توليد لجميع الأقسام (زيادة المخزون)</span>
+                        <span
+                          className={`px-2 py-0.5 rounded-md text-[11px] font-mono font-bold ${
+                            bulkScope === 'all'
+                              ? 'bg-[#C9A24D] text-[#0B192C]'
+                              : 'bg-white text-[#0B192C] border border-[#E6DFD1]'
+                          }`}
+                        >
+                          {categories.length} قسم
+                        </span>
+                      </div>
+                      <div
+                        className={`text-[11px] mt-1 ${
+                          bulkScope === 'all' ? 'text-slate-300' : 'text-slate-600'
+                        }`}
+                      >
+                        يولّد 9 أسئلة مركّزة جديدة غير مكررة لكل قسم في المسابقة مع الإبقاء على الأسئلة الحالية.
+                      </div>
+                    </button>
+                  </div>
+
+                  {bulkConfigError && (
+                    <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-bold flex items-center gap-2">
+                      <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                      <span>{bulkConfigError}</span>
+                    </div>
+                  )}
+                </>
+              )}
+
+              {bulkStatus !== 'idle' && (
+                <div className="space-y-4">
+                  {/* Live Progress Card */}
+                  <div className="p-4 rounded-2xl bg-[#FAF7F2] border border-[#E6DFD1] space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-extrabold text-[#0B192C]">
+                        {bulkStatus === 'running' && `القسم الجاري: ${bulkCurrentCatName || '...'}`}
+                        {bulkStatus === 'paused' && `متوقف مؤقتاً عند: ${bulkCurrentCatName || '...'}`}
+                        {bulkStatus === 'completed' && 'اكتمل التوليد الشامل للأقسام'}
+                        {bulkStatus === 'cancelled' && 'تم إيقاف التوليد الشامل مع حفظ المنجز'}
+                      </span>
+                      <span className="text-xs font-mono font-extrabold text-[#9B7729] tabular-nums">
+                        {bulkTotalCount > 0 ? Math.round((bulkCurrentIndex / bulkTotalCount) * 100) : 0}%
+                      </span>
+                    </div>
+
+                    <div className="w-full h-3 rounded-full bg-white border border-[#E6DFD1] overflow-hidden">
+                      <div
+                        className={`h-full transition-all duration-300 ${
+                          bulkStatus === 'paused' ? 'bg-amber-500' : 'bg-[#C9A24D]'
+                        }`}
+                        style={{
+                          width: `${
+                            bulkTotalCount > 0 ? Math.min(100, Math.round((bulkCurrentIndex / bulkTotalCount) * 100)) : 0
+                          }%`,
+                        }}
+                      />
+                    </div>
+
+                    <div className="text-xs font-bold text-[#0B192C] tabular-nums">
+                      تم إنجاز <span className="text-[#9B7729]">{bulkSucceededCount}</span> من{' '}
+                      <span>{bulkTotalCount}</span> قسم • إجمالي الأسئلة المولدة:{' '}
+                      <span className="text-emerald-700 font-extrabold">{bulkGeneratedTotal} سؤال</span>
+                    </div>
+
+                    {bulkSubStatus && (
+                      <div className="flex items-center gap-2 text-[11px] font-semibold text-slate-600">
+                        {bulkStatus === 'running' && <Loader2 className="w-3.5 h-3.5 animate-spin text-[#9B7729] shrink-0" />}
+                        <span>{bulkSubStatus}</span>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Failed Items Summary (if any) */}
+                  {bulkFailedItems.length > 0 && (
+                    <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 space-y-1.5">
+                      <div className="text-xs font-extrabold text-rose-900">
+                        أقسام تعثر توليدها ({bulkFailedItems.length}):
+                      </div>
+                      <div className="space-y-1 max-h-28 overflow-y-auto custom-scrollbar">
+                        {bulkFailedItems.map((item) => (
+                          <div key={item.categoryId} className="text-[11px] text-rose-800 break-words">
+                            • <strong>{item.categoryName}:</strong> {item.error}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Sequential Operation Feed */}
+                  {bulkLogs.length > 0 && (
+                    <div className="space-y-1.5">
+                      <div className="text-[11px] font-bold text-slate-500">سجل التقدم الحي:</div>
+                      <div className="max-h-44 overflow-y-auto custom-scrollbar space-y-1.5 p-2 rounded-xl bg-white border border-[#E6DFD1]">
+                        {bulkLogs.map((entry, idx) => (
+                          <div
+                            key={`${entry.categoryName}-${idx}`}
+                            className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold flex items-start gap-2 ${
+                              entry.status === 'success'
+                                ? 'bg-emerald-50 text-emerald-900'
+                                : 'bg-rose-50 text-rose-900'
+                            }`}
+                          >
+                            {entry.status === 'success' ? (
+                              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700 shrink-0 mt-0.5" />
+                            ) : (
+                              <AlertCircle className="w-3.5 h-3.5 text-rose-600 shrink-0 mt-0.5" />
+                            )}
+                            <span className="break-words">
+                              <strong>{entry.categoryName}:</strong> {entry.note}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <div className="p-4 sm:p-5 bg-[#FAF7F2] border-t border-[#E6DFD1] flex flex-wrap items-center justify-end gap-2 shrink-0">
+              {bulkStatus === 'idle' && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setBulkModalOpen(false)}
+                    className="px-4 py-2.5 rounded-xl border border-[#E6DFD1] bg-white text-xs font-bold text-slate-700 cursor-pointer"
+                  >
+                    إلغاء
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleStartBulkGeneration}
+                    className="px-5 py-2.5 rounded-xl bg-[#C9A24D] hover:bg-[#D9B768] text-[#0B192C] text-xs font-extrabold flex items-center gap-2 cursor-pointer"
+                  >
+                    <Sparkles className="w-4 h-4" />
+                    <span>بدء التوليد المتسلسل الآن</span>
+                  </button>
+                </>
+              )}
+
+              {(bulkStatus === 'running' || bulkStatus === 'paused') && (
+                <>
+                  <button
+                    type="button"
+                    onClick={handleToggleBulkPause}
+                    className="px-4 py-2.5 rounded-xl border border-[#C9A24D] bg-white hover:bg-[#FAF7F2] text-[#0B192C] text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
+                  >
+                    {bulkStatus === 'paused' ? (
+                      <>
+                        <Play className="w-4 h-4 text-emerald-700" />
+                        <span>استئناف</span>
+                      </>
+                    ) : (
+                      <>
+                        <Pause className="w-4 h-4 text-[#9B7729]" />
+                        <span>إيقاف مؤقت</span>
+                      </>
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleCancelBulkGeneration}
+                    className="px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <StopCircle className="w-4 h-4" />
+                    <span>إلغاء وحفظ المنجز</span>
+                  </button>
+                </>
+              )}
+
+              {(bulkStatus === 'completed' || bulkStatus === 'cancelled') && (
+                <button
+                  type="button"
+                  onClick={() => setBulkModalOpen(false)}
+                  className="px-6 py-2.5 rounded-xl bg-[#0B192C] hover:bg-[#13253E] text-white text-xs font-extrabold cursor-pointer"
+                >
+                  إغلاق
+                </button>
+              )}
             </div>
           </div>
         </div>

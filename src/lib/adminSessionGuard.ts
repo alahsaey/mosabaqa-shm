@@ -149,3 +149,21 @@ export function dispatchQuestionsPurgedEvent(categoryId?: string): void {
     // Ignore custom event errors
   }
 }
+
+export function dispatchQuestionsAddedEvent(
+  categoryId: string,
+  questions: any[],
+  replace = false
+): void {
+  try {
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('abf:questions-added', {
+          detail: { categoryId, questions, replace },
+        })
+      );
+    }
+  } catch {
+    // Ignore custom event errors
+  }
+}
