@@ -29,6 +29,7 @@ import { dataService, formatFriendlyArabicError, isNetworkOrOfflineError } from 
 import { dispatchQuestionsPurgedEvent } from '../../lib/adminSessionGuard';
 import { authService } from '../../services/authService';
 import { aiService } from '../../services/aiService';
+import { geminiQuestionEngine } from '../../services/geminiQuestionEngine';
 import { questionHistoryService } from '../../services/questionHistoryService';
 import { DIFFICULTY_LABELS, QUESTION_TYPE_LABELS } from '../../constants';
 import { ResetQuestionsModal } from './ResetQuestionsModal';
@@ -116,7 +117,7 @@ export const AdminQuestionsBankTab: React.FC<AdminQuestionsBankTabProps> = ({
 
     try {
       const existingList = regenMode === 'append' ? (cat.questions || []).map((q) => q.text) : [];
-      const res = await aiService.generateQuestionsForCategory({
+      const res = await geminiQuestionEngine.generateForCategory({
         category: cat,
         approvedSources: sources,
         scoringSettings,
@@ -144,7 +145,8 @@ export const AdminQuestionsBankTab: React.FC<AdminQuestionsBankTabProps> = ({
         questionType: q.questionType || 'multiple_choice',
         difficulty: q.difficulty || 'medium',
         options: q.options,
-        imageUrl: '',
+        imageUrl: q.imageUrl || '',
+        ...(q.brandSlug ? { brandSlug: q.brandSlug } : {}),
         source: q.sourceName || `مراجع ${cat.name}`,
         sourceName: q.sourceName || `مراجع ${cat.name}`,
         sourceUrl: q.sourceUrl || '',

@@ -17,7 +17,7 @@ import {
   QuestionType,
   ScoringSettings,
 } from '../../types';
-import { aiService, GeneratedGroundedQuestion } from '../../services/aiService';
+import { geminiQuestionEngine, GeneratedGroundedQuestion } from '../../services/geminiQuestionEngine';
 import { dataService } from '../../lib/dataService';
 import { DIFFICULTY_LABELS, QUESTION_TYPE_LABELS } from '../../constants';
 
@@ -80,15 +80,15 @@ export const AdminAiGeneratorTab: React.FC<AdminAiGeneratorTabProps> = ({
 
     try {
       const res = balancedDomainLocked
-        ? await aiService.generateQuestionsForCategory({
+        ? await geminiQuestionEngine.generateForCategory({
             category: activeCategory,
             approvedSources: effectiveSources,
             scoringSettings,
-            tierDistribution: { easy: 4, medium: 4, hard: 4 },
+            tierDistribution: { easy: 3, medium: 3, hard: 3 },
             existingQuestions: (activeCategory.questions || []).map((q) => q.text),
             autoApproveVerifiedAI: competitionConfig.autoApproveVerifiedAI,
           })
-        : await aiService.generateGroundedQuestions({
+        : await geminiQuestionEngine.generateQuestions({
             categoryId: activeCategory.id,
             categoryName: activeCategory.name,
             categoryDescription: activeCategory.description,
@@ -101,7 +101,7 @@ export const AdminAiGeneratorTab: React.FC<AdminAiGeneratorTabProps> = ({
             scoringSettings,
             autoApproveVerifiedAI: competitionConfig.autoApproveVerifiedAI,
             strictDomainLock: true,
-            allowTopicGroundedGeneration: effectiveSources.length === 0,
+            allowTopicGroundedGeneration: true,
           });
 
       if (res.insufficientSource || res.questions.length === 0) {
@@ -124,17 +124,18 @@ export const AdminAiGeneratorTab: React.FC<AdminAiGeneratorTabProps> = ({
     setIsSaving(true);
     setErrorMsg(null);
     try {
-      for (const q of previewList) {
+      const preparedBatch = previewList.map((q) => {
         const finalStatus =
           saveAsApproved && !q.needsManualVerification ? 'approved' : q.reviewStatus || 'pending';
-        await dataService.addQuestion(activeCategory.id, {
+        return {
           text: q.text,
           answer: q.answer,
           points: q.points,
           questionType: q.questionType,
           difficulty: q.difficulty,
           options: q.options,
-          imageUrl: '', // Strictly never attach random images to generated text questions
+          imageUrl: q.imageUrl || '',
+          ...(q.brandSlug ? { brandSlug: q.brandSlug } : {}),
           source: q.sourceName,
           sourceName: q.sourceName,
           sourceUrl: q.sourceUrl,
@@ -145,8 +146,10 @@ export const AdminAiGeneratorTab: React.FC<AdminAiGeneratorTabProps> = ({
           needsManualVerification: q.needsManualVerification,
           verificationNote: q.verificationNote,
           reviewStatus: finalStatus,
-        });
-      }
+        };
+      });
+
+      await dataService.addQuestionsBatch(activeCategory.id, preparedBatch, false);
 
       await dataService.logActivity({
         action: 'توليد وحفظ أسئلة مقفولة على القسم بالذكاء الاصطناعي',

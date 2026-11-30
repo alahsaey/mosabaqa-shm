@@ -1,12 +1,10 @@
 import { ApprovedSource, Category, QuestionDifficulty, QuestionType, ScoringSettings } from '../types';
-import { getAdminAuthHeaders } from '../lib/adminAuthHeaders';
 import {
-  generateFocusedCategoryQuestions,
-  generateGroundedQuestionsBatch,
+  geminiQuestionEngine,
   GenerateGroundedResult,
   GeneratedGroundedQuestion,
   TierDistribution,
-} from './aiQuestionGenerator';
+} from './geminiQuestionEngine';
 
 export type { GenerateGroundedResult, GeneratedGroundedQuestion, TierDistribution };
 
@@ -20,25 +18,37 @@ export interface SourceVerifyResult {
   message: string;
 }
 
+/**
+ * Unified Client-Side AI Service facade delegating 100% of Gemini operations
+ * directly to the centralized `geminiQuestionEngine` (zero `/api/*` server dependencies).
+ */
 export const aiService = {
   async verifySourceContent(url: string): Promise<SourceVerifyResult> {
-    const headers = await getAdminAuthHeaders({ 'Content-Type': 'application/json' });
-    const res = await fetch('/api/sources/verify', {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({ url }),
-    });
-    const data = await res.json();
-    if (!res.ok) {
+    const trimmed = String(url || '').trim();
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        throw new Error('Invalid protocol');
+      }
+      return {
+        ok: true,
+        statusCode: 200,
+        title: parsed.hostname,
+        textLength: 0,
+        preview: '',
+        extractedText: '',
+        message:
+          'تم التحقق من صيغة الرابط بنجاح. في وضع التطبيق السحابي المباشر (SPA) يُنصح بلصق المقتبس النصي الموثق في حقل «النص الموثق» أدناه للاستناد إليه مباشرة.',
+      };
+    } catch {
       return {
         ok: false,
         textLength: 0,
         preview: '',
         extractedText: '',
-        message: data.error || data.message || 'تعذر التحقق من المصدر.',
+        message: 'صيغة الرابط غير صالحة. يرجى إدخال رابط يبدأ بـ https://',
       };
     }
-    return data as SourceVerifyResult;
   },
 
   async generateGroundedQuestions(params: {
@@ -58,13 +68,9 @@ export const aiService = {
     allowTopicGroundedGeneration?: boolean;
     tierDistribution?: TierDistribution;
   }): Promise<GenerateGroundedResult> {
-    return generateGroundedQuestionsBatch(params);
+    return geminiQuestionEngine.generateQuestions(params);
   },
 
-  /**
-   * Strict Domain-Locked generator bound directly to a single category (name + description + group).
-   * Generates focused 9-question batches (3×20 + 3×40 + 3×60) strictly inside the category's topic.
-   */
   async generateQuestionsForCategory(params: {
     category: Pick<Category, 'id' | 'name' | 'description' | 'group' | 'linkedSourceIds' | 'allowedQuestionTypes'>;
     approvedSources?: ApprovedSource[];
@@ -73,22 +79,13 @@ export const aiService = {
     existingQuestions?: string[];
     autoApproveVerifiedAI?: boolean;
   }): Promise<GenerateGroundedResult> {
-    return generateFocusedCategoryQuestions(params);
+    return geminiQuestionEngine.generateForCategory(params);
   },
 
   async generateOptions(question: string, answer: string, otherAnswers: string[] = []): Promise<string[]> {
     try {
-      const headers = await getAdminAuthHeaders({ 'Content-Type': 'application/json' });
-      const res = await fetch('/api/ai/generate-options', {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({ question, answer, otherAnswers }),
-      });
-      const data = await res.json();
-      if (!res.ok || !Array.isArray(data.options)) {
-        return validateAndFixOptions([], answer, otherAnswers);
-      }
-      return validateAndFixOptions(data.options, answer, otherAnswers);
+      const rawOptions = await geminiQuestionEngine.generateOptions(question, answer);
+      return validateAndFixOptions(rawOptions, answer, otherAnswers);
     } catch {
       return validateAndFixOptions([], answer, otherAnswers);
     }
@@ -96,13 +93,7 @@ export const aiService = {
 
   async generateHint(question: string, answer: string, sourceExcerpt?: string): Promise<string> {
     try {
-      const res = await fetch('/api/ai/generate-hint', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ question, answer, sourceExcerpt }),
-      });
-      const data = await res.json();
-      return data.hint || 'استحضر السياق المعرفي والمصدر المعتمد للسؤال.';
+      return await geminiQuestionEngine.generateHint(question, answer, sourceExcerpt);
     } catch {
       return 'تأمل في كلمات السؤال للوصول إلى الإجابة الصحيحة.';
     }
@@ -110,14 +101,7 @@ export const aiService = {
 
   async rephraseText(text: string, type: 'question' | 'answer'): Promise<string> {
     try {
-      const headers = await getAdminAuthHeaders({ 'Content-Type': 'application/json' });
-      const res = await fetch('/api/ai/rephrase', {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({ text, type }),
-      });
-      const data = await res.json();
-      return data.text || text;
+      return await geminiQuestionEngine.rephraseText(text, type);
     } catch {
       return text;
     }
@@ -129,15 +113,7 @@ export const aiService = {
     sourceUrl?: string;
     defaultDifficulty?: QuestionDifficulty;
   }): Promise<any[]> {
-    const headers = await getAdminAuthHeaders({ 'Content-Type': 'application/json' });
-    const res = await fetch('/api/ai/parse-bulk', {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(params),
-    });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || 'فشل تحليل النص المرفق.');
-    return Array.isArray(data.questions) ? data.questions : [];
+    return geminiQuestionEngine.parseBulkQuestions(params);
   },
 };
 

@@ -1,4 +1,4 @@
-import { getAdminAuthHeaders } from '../lib/adminAuthHeaders';
+import { geminiQuestionEngine } from './geminiQuestionEngine';
 import { BRAND_ASSETS, getBespokeCategoryImage } from '../lib/assets';
 
 export interface CategoryPromptInput {
@@ -119,8 +119,8 @@ export function buildLocalCategoryVisualPrompt(input: CategoryPromptInput): stri
 }
 
 /**
- * Attempts to craft an enriched English visual prompt via server-side Gemini (`gemini-4-hydrogen`),
- * seamlessly falling back to the client-side heritage prompt builder on static hosting or offline.
+ * Attempts to craft an enriched English visual prompt directly via Gemini (`gemini-2.5-flash`),
+ * seamlessly falling back to the local heritage prompt builder when offline.
  */
 async function craftCategoryVisualPrompt(
   input: CategoryPromptInput
@@ -128,34 +128,19 @@ async function craftCategoryVisualPrompt(
   const fallbackPrompt = buildLocalCategoryVisualPrompt(input);
 
   try {
-    const controller = new AbortController();
-    const timer = window.setTimeout(() => controller.abort(), 5000);
-    const headers = await getAdminAuthHeaders({ 'Content-Type': 'application/json' });
-
-    const res = await fetch('/api/ai/craft-image-prompt', {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({
-        name: input.name,
-        description: input.description || '',
-        group: input.group || '',
-      }),
-      signal: controller.signal,
+    const crafted = await geminiQuestionEngine.craftCategoryImagePrompt({
+      name: input.name,
+      description: input.description || '',
+      group: input.group || '',
     });
-
-    window.clearTimeout(timer);
-
-    if (res.ok) {
-      const data = await res.json();
-      if (typeof data?.prompt === 'string' && data.prompt.trim().length >= 25) {
-        return {
-          prompt: `${data.prompt.trim()}, strictly no human faces, no people, no text overlay`,
-          usedGeminiPrompt: true,
-        };
-      }
+    if (crafted && crafted.length >= 25) {
+      return {
+        prompt: `${crafted}, strictly no human faces, no people, no text overlay`,
+        usedGeminiPrompt: true,
+      };
     }
   } catch {
-    // Expected on static hosts (Cloudflare Pages) or when server AI key is not set
+    // Seamlessly fall back to deterministic local heritage prompt
   }
 
   return { prompt: fallbackPrompt, usedGeminiPrompt: false };

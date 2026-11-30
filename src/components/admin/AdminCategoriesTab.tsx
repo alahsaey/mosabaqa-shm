@@ -27,7 +27,7 @@ import { ApprovedSource, Category, QuestionDifficulty, QuestionType, ScoringSett
 import { dataService, DBGroup, formatFriendlyArabicError, isNetworkOrOfflineError } from '../../lib/dataService';
 import { dispatchQuestionsPurgedEvent } from '../../lib/adminSessionGuard';
 import { authService } from '../../services/authService';
-import { aiService } from '../../services/aiService';
+import { geminiQuestionEngine } from '../../services/geminiQuestionEngine';
 import { questionHistoryService } from '../../services/questionHistoryService';
 import { DIFFICULTY_LABELS, QUESTION_TYPE_LABELS } from '../../constants';
 import { ResetQuestionsModal } from './ResetQuestionsModal';
@@ -234,7 +234,7 @@ export const AdminCategoriesTab: React.FC<AdminCategoriesTabProps> = ({
 
     try {
       const existingList = regenMode === 'append' ? (cat.questions || []).map((q) => q.text) : [];
-      const res = await aiService.generateQuestionsForCategory({
+      const res = await geminiQuestionEngine.generateForCategory({
         category: cat,
         approvedSources: sources,
         scoringSettings,
@@ -262,7 +262,8 @@ export const AdminCategoriesTab: React.FC<AdminCategoriesTabProps> = ({
         questionType: q.questionType || 'multiple_choice',
         difficulty: q.difficulty || 'medium',
         options: q.options,
-        imageUrl: '', // Strictly never attach random images to text questions
+        imageUrl: q.imageUrl || '',
+        ...(q.brandSlug ? { brandSlug: q.brandSlug } : {}),
         source: q.sourceName || `مراجع ${cat.name}`,
         sourceName: q.sourceName || `مراجع ${cat.name}`,
         sourceUrl: q.sourceUrl || '',
@@ -406,7 +407,7 @@ export const AdminCategoriesTab: React.FC<AdminCategoriesTabProps> = ({
           );
 
           const existingList = (cat.questions || []).map((q) => q.text);
-          const res = await aiService.generateQuestionsForCategory({
+          const res = await geminiQuestionEngine.generateForCategory({
             category: cat,
             approvedSources: sources,
             scoringSettings,
@@ -427,7 +428,8 @@ export const AdminCategoriesTab: React.FC<AdminCategoriesTabProps> = ({
             questionType: q.questionType || 'multiple_choice',
             difficulty: q.difficulty || 'medium',
             options: q.options,
-            imageUrl: '',
+            imageUrl: q.imageUrl || '',
+            ...(q.brandSlug ? { brandSlug: q.brandSlug } : {}),
             source: q.sourceName || `مراجع ${cat.name}`,
             sourceName: q.sourceName || `مراجع ${cat.name}`,
             sourceUrl: q.sourceUrl || '',
@@ -521,10 +523,10 @@ export const AdminCategoriesTab: React.FC<AdminCategoriesTabProps> = ({
         }
       }
 
-      // 2-second safe rate-limit gap before moving to next category
+      // 2.5-second safe rate-limit gap before moving to next category
       if (idx < targetCategories.length - 1 && !bulkCancelRef.current) {
-        setBulkSubStatus('استراحة حماية ذكية (2 ثانية) قبل القسم التالي لمنع تجاوز حدود Gemini API...');
-        const cooldownRes = await waitWithPauseAndCancel(2000);
+        setBulkSubStatus('استراحة حماية ذكية (2.5 ثانية) قبل القسم التالي لمنع تجاوز حدود Gemini API...');
+        const cooldownRes = await waitWithPauseAndCancel(2500);
         if (cooldownRes === 'cancelled') break;
       }
     }
@@ -1757,7 +1759,7 @@ export const AdminCategoriesTab: React.FC<AdminCategoriesTabProps> = ({
                       نظام الطابور المتسلسل الذكي (حماية من حظر الطلبات 429)
                     </div>
                     <p className="text-xs text-slate-600 leading-relaxed">
-                      يتم توليد <strong className="text-[#0B192C]">9 أسئلة مركّزة</strong> لكل قسم في كل دورة (3×20 + 3×40 + 3×60 نقطة) مقفولة 100% على موضوع القسم، بالتتابع قسماً تلو الآخر مع فاصل زمني 2 ثانية وإعادة محاولة تلقائية مرتين عند تعثر أي قسم.
+                      يتم توليد <strong className="text-[#0B192C]">9 أسئلة مركّزة</strong> لكل قسم في كل دورة (3×20 + 3×40 + 3×60 نقطة) مقفولة 100% على موضوع القسم، بالتتابع قسماً تلو الآخر مع فاصل زمني 2.5 ثانية وإعادة محاولة تلقائية مرتين عند تعثر أي قسم.
                     </p>
                   </div>
 
