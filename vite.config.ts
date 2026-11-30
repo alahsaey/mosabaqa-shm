@@ -6,7 +6,12 @@ import { VitePWA } from 'vite-plugin-pwa';
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, '.', '');
-  const resolvedClientGeminiKey = env.VITE_GEMINI_API_KEY || env.GEMINI_API_KEY || '';
+  const rawClientGeminiKey = env.VITE_GEMINI_API_KEY || env.GEMINI_API_KEY || '';
+  const resolvedClientGeminiKey = rawClientGeminiKey
+    .replace(/[\u200B-\u200D\uFEFF\r\n\t]/g, '')
+    .trim()
+    .replace(/^["']|["']$/g, '')
+    .trim();
   return {
     define: {
       'process.env.GEMINI_API_KEY': JSON.stringify(resolvedClientGeminiKey),

@@ -15,6 +15,10 @@ import {
   RefreshCw,
   AlertTriangle,
   Sparkles,
+  KeyRound,
+  Zap,
+  ShieldCheck,
+  XCircle,
 } from 'lucide-react';
 import { ActivityLogEntry, Category } from '../../types';
 import {
@@ -47,6 +51,13 @@ import {
   soundService,
   SoundVolumes,
 } from '../../services/soundService';
+import {
+  clearLocalGeminiApiKey,
+  GeminiApiKeyDiagnostics,
+  GeminiApiKeyTestResult,
+  getGeminiApiKeyDiagnostics,
+  testActiveGeminiApiKey,
+} from '../../services/geminiQuestionEngine';
 
 interface AdminLogsAndDataTabProps {
   mode: 'reports' | 'activity_logs' | 'general_settings';
@@ -92,6 +103,55 @@ export const AdminLogsAndDataTab: React.FC<AdminLogsAndDataTabProps> = ({
   const [purgeProgress, setPurgeProgress] = useState<string | null>(null);
   const [purgeError, setPurgeError] = useState<string | null>(null);
   const [justPurged, setJustPurged] = useState(false);
+
+  // Active Gemini API Key Diagnostics (read-only masked preview + live test + clear local override)
+  const [keyDiag, setKeyDiag] = useState<GeminiApiKeyDiagnostics>(() => getGeminiApiKeyDiagnostics());
+  const [testingKey, setTestingKey] = useState(false);
+  const [keyTestResult, setKeyTestResult] = useState<GeminiApiKeyTestResult | null>(null);
+
+  const refreshKeyDiagnostics = () => {
+    setKeyDiag(getGeminiApiKeyDiagnostics());
+  };
+
+  const handleTestActiveGeminiKey = async () => {
+    if (testingKey) return;
+    setTestingKey(true);
+    setKeyTestResult(null);
+    refreshKeyDiagnostics();
+    try {
+      const result = await testActiveGeminiApiKey();
+      setKeyTestResult(result);
+    } finally {
+      setTestingKey(false);
+    }
+  };
+
+  const handleClearLocalGeminiKey = async () => {
+    const removed = clearLocalGeminiApiKey();
+    const updated = getGeminiApiKeyDiagnostics();
+    setKeyDiag(updated);
+    setKeyTestResult(null);
+    setNotice(
+      removed
+        ? updated.hasKey
+          ? `تم حذف المفتاح المحلي بنجاح والرجوع للاعتماد على ${updated.sourceLabel} (${updated.maskedKey}).`
+          : 'تم حذف المفتاح المحلي من المتصفح بنجاح. لا يوجد حالياً مفتاح في متغيرات البيئة.'
+        : updated.hasKey
+          ? `لا يوجد مفتاح محلي محفوظ؛ التطبيق يعتمد بالفعل على ${updated.sourceLabel} (${updated.maskedKey}).`
+          : 'لا يوجد مفتاح محلي محفوظ في المتصفح.'
+    );
+    if (removed) {
+      try {
+        await dataService.logActivity({
+          action: 'حذف مفتاح Gemini المحلي والرجوع لمتغيرات البيئة',
+          targetType: 'settings',
+          actorEmail,
+        });
+      } catch {
+        // Non-blocking activity log
+      }
+    }
+  };
 
   const totalQuestionsCount = categories.reduce((sum, c) => sum + (c.questions || []).length, 0);
   const approvedQuestionsCount = categories.reduce(
@@ -771,6 +831,129 @@ export const AdminLogsAndDataTab: React.FC<AdminLogsAndDataTabProps> = ({
             ))}
           </div>
         </div>
+      </div>
+
+      {/* Active Gemini API Key Preview & Live Diagnostics Card (Read-only masked view — no key input UI) */}
+      <div className="surface-card rounded-2xl p-6 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E6DFD1] pb-3">
+          <div className="flex items-center gap-2 font-display font-bold text-base text-[#0B192C]">
+            <KeyRound className="w-5 h-5 text-[#9B7729]" />
+            <span>معاينة وفحص مفتاح Gemini API النشط</span>
+          </div>
+          <span
+            className={`px-3 py-1 rounded-lg text-[11px] font-extrabold border ${
+              keyDiag.source === 'localStorage'
+                ? 'bg-amber-50 text-amber-900 border-amber-300'
+                : keyDiag.hasKey
+                  ? 'bg-emerald-50 text-emerald-900 border-emerald-200'
+                  : 'bg-rose-50 text-rose-800 border-rose-200'
+            }`}
+          >
+            {keyDiag.hasKey ? 'مفتاح نشط ومُنظّف تلقائياً' : 'غير مضبوط'}
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="p-3.5 rounded-xl bg-[#FAF7F2] border border-[#E6DFD1] space-y-1">
+            <div className="text-[11px] font-bold text-slate-500">مصدر المفتاح المستخدم حالياً</div>
+            <div className="text-xs font-extrabold text-[#0B192C] flex items-center gap-1.5">
+              <ShieldCheck className="w-4 h-4 text-[#0F766E] shrink-0" />
+              <span>{keyDiag.sourceLabel}</span>
+            </div>
+            {keyDiag.source === 'localStorage' && keyDiag.envSourceLabel && (
+              <div className="text-[11px] text-amber-800 font-semibold pt-0.5">
+                ملاحظة: المفتاح المحلي يتجاوز {keyDiag.envSourceLabel}.
+              </div>
+            )}
+          </div>
+
+          <div className="p-3.5 rounded-xl bg-[#FAF7F2] border border-[#E6DFD1] space-y-1">
+            <div className="text-[11px] font-bold text-slate-500">معاينة المفتاح النشط (أول 8 وآخر 4 أحرف فقط)</div>
+            <div className="flex items-center justify-between gap-2">
+              <code
+                dir="ltr"
+                className="text-sm font-mono font-extrabold text-[#0B192C] bg-white px-2.5 py-1 rounded-lg border border-[#E6DFD1] tracking-wide"
+              >
+                {keyDiag.maskedKey}
+              </code>
+              {keyDiag.hasKey && (
+                <span className="text-[11px] font-mono text-slate-500">
+                  الطول: {keyDiag.keyLength} حرف
+                </span>
+              )}
+            </div>
+            {keyDiag.hadWhitespaceOrQuotes && (
+              <div className="text-[11px] text-emerald-800 font-bold pt-0.5">
+                تم تنظيف مسافات مخفية أو علامات تنصيص زائدة تلقائياً من المفتاح.
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            disabled={testingKey}
+            onClick={handleTestActiveGeminiKey}
+            className="px-5 py-2.5 bg-[#0B192C] hover:bg-[#13253E] disabled:opacity-55 text-[#F4D98E] border border-[#C9A24D]/50 text-xs font-extrabold rounded-xl flex items-center gap-2 cursor-pointer transition-colors"
+          >
+            {testingKey ? (
+              <Loader2 className="w-4 h-4 animate-spin text-[#C9A24D]" />
+            ) : (
+              <Zap className="w-4 h-4 text-[#C9A24D]" />
+            )}
+            <span>{testingKey ? 'جاري اختبار الاتصال بـ Gemini...' : 'اختبار المفتاح الآن ⚡'}</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={testingKey || !keyDiag.hasLocalOverride}
+            onClick={handleClearLocalGeminiKey}
+            className="px-4 py-2.5 bg-white hover:bg-rose-50 disabled:opacity-45 border border-[#E6DFD1] hover:border-rose-200 text-rose-800 text-xs font-bold rounded-xl flex items-center gap-2 cursor-pointer transition-colors"
+          >
+            <Trash2 className="w-4 h-4 text-rose-600" />
+            <span>حذف المفتاح المحلي والاعتماد على متغيرات البيئة</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={testingKey}
+            onClick={refreshKeyDiagnostics}
+            className="px-3.5 py-2.5 bg-[#FAF7F2] hover:bg-[#F3EFE6] border border-[#E6DFD1] text-slate-700 text-xs font-bold rounded-xl flex items-center gap-1.5 cursor-pointer"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            <span>تحديث الحالة</span>
+          </button>
+        </div>
+
+        {keyTestResult && (
+          <div
+            className={`p-4 rounded-xl border text-xs space-y-1.5 ${
+              keyTestResult.ok
+                ? 'bg-emerald-50 border-emerald-200 text-emerald-950'
+                : 'bg-rose-50 border-rose-200 text-rose-950'
+            }`}
+          >
+            <div className="flex items-start gap-2 font-extrabold">
+              {keyTestResult.ok ? (
+                <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
+              ) : (
+                <XCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+              )}
+              <span>{keyTestResult.message}</span>
+            </div>
+            <div className="text-[11px] font-mono opacity-80 flex flex-wrap gap-3">
+              <span>المصدر: {keyTestResult.sourceLabel}</span>
+              <span dir="ltr">Key: {keyTestResult.maskedKey}</span>
+              <span>النموذج: {keyTestResult.model}</span>
+            </div>
+            {!keyTestResult.ok && (
+              <p className="text-[11px] text-rose-800 leading-relaxed pt-1">
+                تأكد من صلاحية المفتاح في <strong>Settings &gt; Secrets</strong> أو في إعدادات <strong>Cloudflare Pages (VITE_GEMINI_API_KEY)</strong> مع عدم وجود قيود تمنع نطاق موقعك، وإذا كان هناك مفتاح قديم في المتصفح فاضغط زر «حذف المفتاح المحلي والاعتماد على متغيرات البيئة».
+              </p>
+            )}
+          </div>
+        )}
       </div>
 
       <div className="surface-card rounded-2xl p-6 space-y-4">
