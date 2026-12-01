@@ -89,7 +89,16 @@ export interface SourceVerifyResult {
   message: string;
 }
 
-const GEMINI_MODEL = 'gemini-2.5-flash';
+export const PRIMARY_GEMINI_MODEL = 'gemini-3.8-flash';
+export const FALLBACK_GEMINI_MODELS = [
+  'gemini-3.0-flash',
+  'gemini-flash-latest',
+  'gemini-4-hydrogen',
+] as const;
+const GEMINI_MODEL_CANDIDATES: readonly string[] = [
+  PRIMARY_GEMINI_MODEL,
+  ...FALLBACK_GEMINI_MODELS,
+];
 const CUSTOM_KEY_STORAGE_KEY = 'CUSTOM_GEMINI_API_KEY';
 
 /**
@@ -412,6 +421,9 @@ export function formatGeminiEngineError(err: any): string {
   ) {
     return `خادم Google Gemini مزدحم مؤقتاً (503). يرجى إعادة المحاولة بعد بضع ثوانٍ.${detailSuffix}`;
   }
+  if (isModelNotFoundError(err)) {
+    return `النموذج المطلوب غير متاح (404) حتى بعد تجربة النماذج البديلة (${GEMINI_MODEL_CANDIDATES.join(' ← ')}).${detailSuffix}`;
+  }
   if (lower.includes('failed to fetch') || lower.includes('networkerror')) {
     return `تعذر الاتصال بخوادم Google Gemini. تحقق من اتصال الإنترنت أو إعدادات الشبكة.${detailSuffix}`;
   }
@@ -425,7 +437,7 @@ export async function testActiveGeminiKey(): Promise<GeminiApiKeyTestResult> {
     return {
       ok: false,
       latencyMs: 0,
-      model: GEMINI_MODEL,
+      model: PRIMARY_GEMINI_MODEL,
       source: diag.source,
       sourceLabel: diag.sourceLabel,
       maskedKey: diag.maskedKey,
@@ -442,7 +454,7 @@ export async function testActiveGeminiKey(): Promise<GeminiApiKeyTestResult> {
     return {
       ok: false,
       latencyMs: 0,
-      model: GEMINI_MODEL,
+      model: PRIMARY_GEMINI_MODEL,
       source: diag.source,
       sourceLabel: diag.sourceLabel,
       maskedKey: diag.maskedKey,
@@ -453,21 +465,25 @@ export async function testActiveGeminiKey(): Promise<GeminiApiKeyTestResult> {
   const startedAt = Date.now();
   try {
     const ai = new GoogleGenAI({ apiKey });
-    const response = await ai.models.generateContent({
-      model: GEMINI_MODEL,
-      contents: 'أجب بكلمة واحدة فقط: جاهز',
-      config: { maxOutputTokens: 16 },
-    });
+    const { response, modelUsed } = await generateContentWithModelFallback(
+      ai,
+      (model) => ({
+        model,
+        contents: 'أجب بكلمة واحدة فقط: جاهز',
+        config: { maxOutputTokens: 16 },
+      }),
+      { maxRetries: 1 }
+    );
     const latencyMs = Date.now() - startedAt;
     const reply = String(response.text || '').trim();
     return {
       ok: true,
       latencyMs,
-      model: GEMINI_MODEL,
+      model: modelUsed,
       source: diag.source,
       sourceLabel: diag.sourceLabel,
       maskedKey: diag.maskedKey,
-      message: `المفتاح صالح ويعمل بنجاح ✅ (${GEMINI_MODEL} — ${latencyMs} مللي ثانية${reply ? ` • الرد: ${reply.slice(0, 24)}` : ''})`,
+      message: `المفتاح صالح ويعمل بنجاح ✅ (${modelUsed} — ${latencyMs} مللي ثانية${reply ? ` • الرد: ${reply.slice(0, 24)}` : ''})`,
     };
   } catch (err: any) {
     const latencyMs = Date.now() - startedAt;
@@ -475,7 +491,7 @@ export async function testActiveGeminiKey(): Promise<GeminiApiKeyTestResult> {
     return {
       ok: false,
       latencyMs,
-      model: GEMINI_MODEL,
+      model: PRIMARY_GEMINI_MODEL,
       source: diag.source,
       sourceLabel: diag.sourceLabel,
       maskedKey: diag.maskedKey,
@@ -516,6 +532,19 @@ function isRetryableGeminiError(err: any): boolean {
   );
 }
 
+function isModelNotFoundError(err: any): boolean {
+  const status = err?.status ?? err?.code ?? err?.error?.code;
+  const msg = String(err?.message || err || '').toLowerCase();
+  return (
+    status === 404 ||
+    msg.includes('404') ||
+    msg.includes('not_found') ||
+    msg.includes('is not found') ||
+    msg.includes('no longer available') ||
+    msg.includes('not supported for generatecontent')
+  );
+}
+
 function isToolWithSchemaUnsupportedError(err: any): boolean {
   const msg = String(err?.message || err || '').toLowerCase();
   return (
@@ -544,6 +573,43 @@ async function callWithBackoff<T>(fn: () => Promise<T>, maxRetries = 2): Promise
       await new Promise((resolve) => setTimeout(resolve, delayMs));
     }
   }
+  throw lastError;
+}
+
+/**
+ * Smart Model Fallback: starts with PRIMARY_GEMINI_MODEL (`gemini-3.8-flash`) and
+ * automatically falls back through `FALLBACK_GEMINI_MODELS` if Google returns 404 / NOT_FOUND.
+ */
+async function generateContentWithModelFallback(
+  ai: GoogleGenAI,
+  buildParams: (model: string) => any,
+  options?: { maxRetries?: number; models?: readonly string[] }
+): Promise<{ response: any; modelUsed: string }> {
+  const models = options?.models && options.models.length > 0 ? options.models : GEMINI_MODEL_CANDIDATES;
+  const maxRetries = options?.maxRetries ?? 2;
+  let lastError: any;
+
+  for (let i = 0; i < models.length; i++) {
+    const modelName = models[i];
+    try {
+      const response = await callWithBackoff(
+        () => ai.models.generateContent(buildParams(modelName)),
+        maxRetries
+      );
+      return { response, modelUsed: modelName };
+    } catch (err: any) {
+      lastError = err;
+      const canFallback = i < models.length - 1 && isModelNotFoundError(err);
+      if (canFallback) {
+        console.warn(
+          `[Gemini Fallback] Model "${modelName}" returned 404/unavailable; switching automatically to "${models[i + 1]}".`
+        );
+        continue;
+      }
+      throw err;
+    }
+  }
+
   throw lastError;
 }
 
@@ -860,7 +926,7 @@ export const twelverKnowledgeGenerator = {
   /**
    * Dual-Mode Twelver Shia & Specialty Question Generator:
    * - Mode 1 (Custom URLs Grounding): When custom URLs exist for the category, enables `tools: [{ googleSearch: {} }]`
-   *   with `gemini-2.5-flash` to extract verified questions/answers from those exact references and cite them in `source`.
+   *   with `gemini-3.8-flash` (with automatic fallback) to extract verified questions/answers from those exact references and cite them in `source`.
    * - Mode 2 (Autonomous Twelver Libraries): When no custom URLs exist, locks religious/historical/doctrinal questions
    *   strictly to authentic Twelver Shia primary works (Al-Kafi, Bihar al-Anwar, Al-Mizan, Nahj al-Balagha, Al-Ghadir, etc.)
    *   requiring explicit Book + Volume/Chapter citation, and excludes opposing narrations.
@@ -1077,13 +1143,12 @@ ${corpusParts.length > 0 ? `\nنصوص مراجع القسم المعتمدة ل
         config.responseSchema = QUESTION_RESPONSE_SCHEMA;
       }
 
-      return callWithBackoff(() =>
-        ai.models.generateContent({
-          model: GEMINI_MODEL,
-          contents: prompt,
-          config,
-        })
-      );
+      const { response } = await generateContentWithModelFallback(ai, (model) => ({
+        model,
+        contents: prompt,
+        config,
+      }));
+      return response;
     };
 
     try {
@@ -1398,19 +1463,17 @@ ${corpusParts.length > 0 ? `\nنصوص مراجع القسم المعتمدة ل
     if (!apiKey) return validateAndFixOptions([], answer, otherAnswers);
     try {
       const ai = new GoogleGenAI({ apiKey });
-      const response = await callWithBackoff(() =>
-        ai.models.generateContent({
-          model: GEMINI_MODEL,
-          contents: `أنت محرر مسابقات ثقافية عربية رصينة. للسؤال التالي وإجابته الصحيحة، أنشئ خيارين خاطئين منطقيين ومتقاربين باللغة العربية الفصحى، وأعد مصفوفة JSON من 3 نصوص (الإجابة الصحيحة + الخياران الخاطئان).\nالسؤال: "${question}"\nالإجابة الصحيحة: "${answer}"`,
-          config: {
-            responseMimeType: 'application/json',
-            responseSchema: {
-              type: Type.ARRAY,
-              items: { type: Type.STRING },
-            },
+      const { response } = await generateContentWithModelFallback(ai, (model) => ({
+        model,
+        contents: `أنت محرر مسابقات ثقافية عربية رصينة. للسؤال التالي وإجابته الصحيحة، أنشئ خيارين خاطئين منطقيين ومتقاربين باللغة العربية الفصحى، وأعد مصفوفة JSON من 3 نصوص (الإجابة الصحيحة + الخياران الخاطئان).\nالسؤال: "${question}"\nالإجابة الصحيحة: "${answer}"`,
+        config: {
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.ARRAY,
+            items: { type: Type.STRING },
           },
-        })
-      );
+        },
+      }));
       const cleaned = (response.text || '[]')
         .replace(/^```(?:json)?\s*/i, '')
         .replace(/```\s*$/i, '')
@@ -1427,12 +1490,10 @@ ${corpusParts.length > 0 ? `\nنصوص مراجع القسم المعتمدة ل
     if (!apiKey) return 'تأمل في سياق السؤال والشخصيات المرتبطة به.';
     try {
       const ai = new GoogleGenAI({ apiKey });
-      const response = await callWithBackoff(() =>
-        ai.models.generateContent({
-          model: GEMINI_MODEL,
-          contents: `أنشئ تلميحاً عربياً موجزاً (سطر واحد، أقل من 15 كلمة) يساعد المتسابق على تذكر الإجابة دون ذكر الإجابة أو جذرها صراحة.\nالسؤال: "${question}"\nالإجابة: "${answer}"${sourceExcerpt ? `\nالمقتبس المعتمد: "${sourceExcerpt}"` : ''}`,
-        })
-      );
+      const { response } = await generateContentWithModelFallback(ai, (model) => ({
+        model,
+        contents: `أنشئ تلميحاً عربياً موجزاً (سطر واحد، أقل من 15 كلمة) يساعد المتسابق على تذكر الإجابة دون ذكر الإجابة أو جذرها صراحة.\nالسؤال: "${question}"\nالإجابة: "${answer}"${sourceExcerpt ? `\nالمقتبس المعتمد: "${sourceExcerpt}"` : ''}`,
+      }));
       return (response.text || '').trim() || 'استحضر السياق المعرفي والمصدر المعتمد للسؤال.';
     } catch {
       return 'تأمل في كلمات السؤال للوصول إلى الإجابة الصحيحة.';
@@ -1448,12 +1509,10 @@ ${corpusParts.length > 0 ? `\nنصوص مراجع القسم المعتمدة ل
         type === 'question'
           ? `أعد صياغة هذا السؤال بأسلوب عربي فصيح واضح وجذاب لمسابقة ثقافية تلفزيونية مع الحفاظ التام على المعنى العلمي والمصدرية وفق مدرسة أهل البيت (ع):\n"${text}"`
           : `أعد صياغة هذه الإجابة بعبارة علمية عربية دقيقة وموجزة:\n"${text}"`;
-      const response = await callWithBackoff(() =>
-        ai.models.generateContent({
-          model: GEMINI_MODEL,
-          contents: prompt,
-        })
-      );
+      const { response } = await generateContentWithModelFallback(ai, (model) => ({
+        model,
+        contents: prompt,
+      }));
       return (response.text || '').trim() || text;
     } catch {
       return text;
@@ -1467,30 +1526,28 @@ ${corpusParts.length > 0 ? `\nنصوص مراجع القسم المعتمدة ل
     defaultDifficulty?: QuestionDifficulty;
   }): Promise<any[]> {
     const ai = getDirectGeminiClient();
-    const response = await callWithBackoff(() =>
-      ai.models.generateContent({
-        model: GEMINI_MODEL,
-        contents: `استخرج الأسئلة والأجوبة من النص المرفق كما وردت دون اختلاق أي معلومة خارج النص.\nاسم المصدر: ${params.sourceName || 'إدخال إداري موثق'}\nالرابط: ${params.sourceUrl || ''}\nالمستوى الافتراضي: ${params.defaultDifficulty || 'medium'}\nالنص:\n${params.rawText.substring(0, 20000)}`,
-        config: {
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.ARRAY,
-            items: {
-              type: Type.OBJECT,
-              properties: {
-                text: { type: Type.STRING },
-                answer: { type: Type.STRING },
-                questionType: { type: Type.STRING },
-                difficulty: { type: Type.STRING },
-                options: { type: Type.ARRAY, items: { type: Type.STRING } },
-                originalExcerpt: { type: Type.STRING },
-              },
-              required: ['text', 'answer'],
+    const { response } = await generateContentWithModelFallback(ai, (model) => ({
+      model,
+      contents: `استخرج الأسئلة والأجوبة من النص المرفق كما وردت دون اختلاق أي معلومة خارج النص.\nاسم المصدر: ${params.sourceName || 'إدخال إداري موثق'}\nالرابط: ${params.sourceUrl || ''}\nالمستوى الافتراضي: ${params.defaultDifficulty || 'medium'}\nالنص:\n${params.rawText.substring(0, 20000)}`,
+      config: {
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.ARRAY,
+          items: {
+            type: Type.OBJECT,
+            properties: {
+              text: { type: Type.STRING },
+              answer: { type: Type.STRING },
+              questionType: { type: Type.STRING },
+              difficulty: { type: Type.STRING },
+              options: { type: Type.ARRAY, items: { type: Type.STRING } },
+              originalExcerpt: { type: Type.STRING },
             },
+            required: ['text', 'answer'],
           },
         },
-      })
-    );
+      },
+    }));
     const parsed = safeParseQuestionsJson(response.text || '[]');
     return parsed.questions;
   },
@@ -1504,20 +1561,24 @@ ${corpusParts.length > 0 ? `\nنصوص مراجع القسم المعتمدة ل
     if (!apiKey) return null;
     try {
       const ai = new GoogleGenAI({ apiKey });
-      const resp = await ai.models.generateContent({
-        model: GEMINI_MODEL,
-        contents: [
-          'You are an art director for an Islamic cultural quiz competition.',
-          'Create ONE concise, vivid English photographic image prompt (45-65 words, single paragraph, no quotes, no markdown) representing this Arabic quiz category:',
-          `Category Name: ${input.name}`,
-          `Group: ${input.group || 'ثقافة وتراث'}`,
-          `Description: ${input.description || 'قسم ثقافي ومعرفي تراثي'}`,
-          'Mandatory aesthetic rules:',
-          '- Warm Islamic heritage fine-art still-life or historic architectural scene.',
-          '- Dim warm golden lantern candlelight, deep midnight navy blue shadows, burnished antique gold and warm ivory parchment accents.',
-          '- STRICTLY NO human figures, NO people, NO faces, NO silhouettes of persons, NO legible text overlays, NO watermarks.',
-        ].join('\n'),
-      });
+      const { response: resp } = await generateContentWithModelFallback(
+        ai,
+        (model) => ({
+          model,
+          contents: [
+            'You are an art director for an Islamic cultural quiz competition.',
+            'Create ONE concise, vivid English photographic image prompt (45-65 words, single paragraph, no quotes, no markdown) representing this Arabic quiz category:',
+            `Category Name: ${input.name}`,
+            `Group: ${input.group || 'ثقافة وتراث'}`,
+            `Description: ${input.description || 'قسم ثقافي ومعرفي تراثي'}`,
+            'Mandatory aesthetic rules:',
+            '- Warm Islamic heritage fine-art still-life or historic architectural scene.',
+            '- Dim warm golden lantern candlelight, deep midnight navy blue shadows, burnished antique gold and warm ivory parchment accents.',
+            '- STRICTLY NO human figures, NO people, NO faces, NO silhouettes of persons, NO legible text overlays, NO watermarks.',
+          ].join('\n'),
+        }),
+        { maxRetries: 1 }
+      );
       const prompt = (resp.text || '').replace(/\s+/g, ' ').replace(/^["']|["']$/g, '').trim();
       return prompt.length >= 25 ? prompt : null;
     } catch {

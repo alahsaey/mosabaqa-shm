@@ -119,7 +119,7 @@ export function buildLocalCategoryVisualPrompt(input: CategoryPromptInput): stri
 }
 
 /**
- * Attempts to craft an enriched English visual prompt directly via Gemini (`gemini-2.5-flash`),
+ * Attempts to craft an enriched English visual prompt directly via Gemini (`gemini-3.8-flash`),
  * seamlessly falling back to the local heritage prompt builder when offline.
  */
 async function craftCategoryVisualPrompt(

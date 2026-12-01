@@ -300,7 +300,7 @@ export const ReferenceBankManager: React.FC<ReferenceBankManagerProps> = ({
             </div>
             <div>
               <h3 className="font-display font-extrabold text-base text-[#0B192C]">
-                حالة محرك التوليد (Gemini 2.5 Flash)
+                حالة محرك التوليد (Gemini 3.8 Flash)
               </h3>
               <p className="text-[11px] text-slate-500">
                 يعتمد المحرك على المفتاح المضبوط في متغيرات البيئة الآمنة (Settings &gt; Secrets أو VITE_GEMINI_API_KEY)
@@ -409,7 +409,7 @@ export const ReferenceBankManager: React.FC<ReferenceBankManagerProps> = ({
             </span>
           </div>
           <p className="text-xs text-slate-300 leading-relaxed">
-            عند وجود روابط مضافة ومرتبطة بالقسم (أو روابط عامة)، يفعّل المحرك أداة <code dir="ltr" className="text-[#F4D98E]">googleSearch</code> داخل <code dir="ltr" className="text-[#F4D98E]">gemini-2.5-flash</code> لاستخراج المعلومات من الروابط المحددة وتوثيق اسم الرابط والصفحة في حقل المصدر.
+            عند وجود روابط مضافة ومرتبطة بالقسم (أو روابط عامة)، يفعّل المحرك أداة <code dir="ltr" className="text-[#F4D98E]">googleSearch</code> داخل <code dir="ltr" className="text-[#F4D98E]">gemini-3.8-flash</code> لاستخراج المعلومات من الروابط المحددة وتوثيق اسم الرابط والصفحة في حقل المصدر.
           </p>
           <div className="pt-1 flex flex-wrap gap-1.5">
             {QUICK_TWELVER_PRESETS.map((preset) => (

@@ -528,8 +528,8 @@ async function fetchReadableSourceContent(url: string): Promise<{
   };
 }
 
-const PRIMARY_GEMINI_MODEL = "gemini-2.5-flash";
-const FALLBACK_GEMINI_MODELS = ["gemini-4-hydrogen", "gemini-2.5-pro"];
+const PRIMARY_GEMINI_MODEL = "gemini-3.8-flash";
+const FALLBACK_GEMINI_MODELS = ["gemini-3.0-flash", "gemini-flash-latest", "gemini-4-hydrogen"];
 
 function getAiClient(): GoogleGenAI | null {
   const apiKey = (process.env.GEMINI_API_KEY || process.env.VITE_GEMINI_API_KEY || "").trim();
@@ -570,6 +570,7 @@ function isModelNotFoundError(err: any): boolean {
     msg.includes("404") ||
     msg.includes("not_found") ||
     msg.includes("is not found") ||
+    msg.includes("no longer available") ||
     msg.includes("not supported for generatecontent")
   );
 }
