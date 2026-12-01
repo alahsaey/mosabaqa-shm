@@ -70,9 +70,29 @@ import { Heart, Loader2, Send, Trophy, Users } from 'lucide-react';
 import { BRAND_ASSETS } from './lib/assets';
 import { hydrateCategoryQuestionsInMemory } from './services/brandLogoService';
 
-const AdminDashboard = lazy(() => import('./components/AdminDashboard'));
-const StatisticsDashboard = lazy(() => import('./components/StatisticsDashboard'));
-const RecentCompetitions = lazy(() => import('./components/RecentCompetitions'));
+function lazyWithRetry<T extends React.ComponentType<any>>(
+  factory: () => Promise<{ default: T }>,
+  retries = 3
+): React.LazyExoticComponent<T> {
+  return lazy(async () => {
+    let lastError: unknown;
+    for (let attempt = 0; attempt < retries; attempt++) {
+      try {
+        return await factory();
+      } catch (err) {
+        lastError = err;
+        if (attempt < retries - 1) {
+          await new Promise((resolve) => setTimeout(resolve, 450 * (attempt + 1)));
+        }
+      }
+    }
+    throw lastError;
+  });
+}
+
+const AdminDashboard = lazyWithRetry(() => import('./components/AdminDashboard'));
+const StatisticsDashboard = lazyWithRetry(() => import('./components/StatisticsDashboard'));
+const RecentCompetitions = lazyWithRetry(() => import('./components/RecentCompetitions'));
 
 const ACTIVE_SESSION_STORAGE_KEY = 'abf_active_session_v2';
 const ACTIVE_SESSION_ID_KEY = 'abf_active_session_id_v2';

@@ -292,7 +292,7 @@ export const ReferenceBankManager: React.FC<ReferenceBankManagerProps> = ({
       </div>
 
       {/* Gemini Engine Status & Live Test Card (Read-Only — No Key Input Fields) */}
-      <div className="surface-card rounded-2xl p-5 sm:p-6 space-y-4 border border-[#C9A24D]/40">
+      <div className="surface-card rounded-2xl p-5 sm:p-6 space-y-4 border border-[#C9A24D]/40 overflow-hidden">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E6DFD1] pb-3">
           <div className="flex items-center gap-2.5">
             <div className="w-9 h-9 rounded-xl bg-[#0B192C] text-[#C9A24D] flex items-center justify-center shrink-0">
@@ -311,9 +311,11 @@ export const ReferenceBankManager: React.FC<ReferenceBankManagerProps> = ({
           <div className="flex flex-wrap items-center gap-2">
             <span
               className={`px-3 py-1 rounded-lg text-[11px] font-extrabold border ${
-                keyDiag.hasKey
-                  ? 'bg-emerald-50 text-emerald-900 border-emerald-200'
-                  : 'bg-rose-50 text-rose-800 border-rose-200'
+                keyDiag.hasKey && !keyDiag.isValidKeyFormat
+                  ? 'bg-rose-50 text-rose-800 border-rose-200'
+                  : keyDiag.hasKey
+                    ? 'bg-emerald-50 text-emerald-900 border-emerald-200'
+                    : 'bg-rose-50 text-rose-800 border-rose-200'
               }`}
             >
               {keyDiag.hasKey ? `المصدر: ${keyDiag.sourceLabel}` : 'المفتاح غير مضبوط'}
@@ -328,6 +330,18 @@ export const ReferenceBankManager: React.FC<ReferenceBankManagerProps> = ({
             )}
           </div>
         </div>
+
+        {keyDiag.ignoredInvalidSourceNote && (
+          <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-950 text-xs font-bold leading-relaxed break-words">
+            {keyDiag.ignoredInvalidSourceNote}
+          </div>
+        )}
+
+        {keyDiag.hasKey && !keyDiag.isValidKeyFormat && (
+          <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-950 text-xs leading-relaxed break-words">
+            <strong>تنبيه:</strong> القيمة الحالية (<code dir="ltr">{keyDiag.maskedKey}</code> — {keyDiag.keyLength} حرفاً) ليست مفتاح Google Gemini API صالحاً. حدّث <code dir="ltr">VITE_GEMINI_API_KEY</code> في <strong>Settings &gt; Secrets</strong> أو إعدادات Cloudflare Pages بمفتاح يبدأ بـ <code dir="ltr">AIza</code> أو <code dir="ltr">AQ.</code>.
+          </div>
+        )}
 
         <div className="flex flex-wrap items-center gap-2.5">
           <button
@@ -359,7 +373,7 @@ export const ReferenceBankManager: React.FC<ReferenceBankManagerProps> = ({
 
         {keyTestResult && (
           <div
-            className={`p-4 rounded-xl border text-xs space-y-1.5 ${
+            className={`p-4 rounded-xl border text-xs space-y-1.5 break-words overflow-hidden ${
               keyTestResult.ok
                 ? 'bg-emerald-50 border-emerald-200 text-emerald-950'
                 : 'bg-rose-50 border-rose-200 text-rose-950'
@@ -371,7 +385,7 @@ export const ReferenceBankManager: React.FC<ReferenceBankManagerProps> = ({
               ) : (
                 <XCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
               )}
-              <span>{keyTestResult.message}</span>
+              <span className="min-w-0 break-words">{keyTestResult.message}</span>
             </div>
             {!keyTestResult.ok && (
               <p className="text-[11px] text-rose-800 leading-relaxed">

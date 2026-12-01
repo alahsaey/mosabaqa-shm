@@ -834,7 +834,7 @@ export const AdminLogsAndDataTab: React.FC<AdminLogsAndDataTabProps> = ({
       </div>
 
       {/* Active Gemini API Key Preview & Live Diagnostics Card (Read-only masked view — no key input UI) */}
-      <div className="surface-card rounded-2xl p-6 space-y-4">
+      <div className="surface-card rounded-2xl p-6 space-y-4 overflow-hidden">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E6DFD1] pb-3">
           <div className="flex items-center gap-2 font-display font-bold text-base text-[#0B192C]">
             <KeyRound className="w-5 h-5 text-[#9B7729]" />
@@ -842,14 +842,20 @@ export const AdminLogsAndDataTab: React.FC<AdminLogsAndDataTabProps> = ({
           </div>
           <span
             className={`px-3 py-1 rounded-lg text-[11px] font-extrabold border ${
-              keyDiag.source === 'localStorage'
-                ? 'bg-amber-50 text-amber-900 border-amber-300'
-                : keyDiag.hasKey
-                  ? 'bg-emerald-50 text-emerald-900 border-emerald-200'
-                  : 'bg-rose-50 text-rose-800 border-rose-200'
+              keyDiag.hasKey && !keyDiag.isValidKeyFormat
+                ? 'bg-rose-50 text-rose-800 border-rose-200'
+                : keyDiag.source === 'localStorage'
+                  ? 'bg-amber-50 text-amber-900 border-amber-300'
+                  : keyDiag.hasKey
+                    ? 'bg-emerald-50 text-emerald-900 border-emerald-200'
+                    : 'bg-rose-50 text-rose-800 border-rose-200'
             }`}
           >
-            {keyDiag.hasKey ? 'مفتاح نشط ومُنظّف تلقائياً' : 'غير مضبوط'}
+            {!keyDiag.hasKey
+              ? 'غير مضبوط'
+              : !keyDiag.isValidKeyFormat
+                ? 'صيغة المفتاح غير صالحة لـ Gemini'
+                : 'مفتاح نشط ومُنظّف تلقائياً'}
           </span>
         </div>
 
@@ -869,7 +875,7 @@ export const AdminLogsAndDataTab: React.FC<AdminLogsAndDataTabProps> = ({
 
           <div className="p-3.5 rounded-xl bg-[#FAF7F2] border border-[#E6DFD1] space-y-1">
             <div className="text-[11px] font-bold text-slate-500">معاينة المفتاح النشط (أول 8 وآخر 4 أحرف فقط)</div>
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
               <code
                 dir="ltr"
                 className="text-sm font-mono font-extrabold text-[#0B192C] bg-white px-2.5 py-1 rounded-lg border border-[#E6DFD1] tracking-wide"
@@ -890,6 +896,31 @@ export const AdminLogsAndDataTab: React.FC<AdminLogsAndDataTabProps> = ({
           </div>
         </div>
 
+        {keyDiag.ignoredInvalidSourceNote && (
+          <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-950 text-xs font-bold leading-relaxed break-words">
+            {keyDiag.ignoredInvalidSourceNote}
+          </div>
+        )}
+
+        {keyDiag.hasKey && !keyDiag.isValidKeyFormat && (
+          <div className="p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-950 text-xs space-y-1.5 leading-relaxed break-words">
+            <div className="flex items-start gap-2 font-extrabold">
+              <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+              <span>
+                القيمة الحالية (<code dir="ltr">{keyDiag.maskedKey}</code> — {keyDiag.keyLength} حرفاً) ليست مفتاح Google Gemini API!
+              </span>
+            </div>
+            <p className="text-[11px] text-rose-900">
+              مفاتيح Google الرسمية تبدأ عادةً بـ <code dir="ltr" className="font-bold">AIza...</code> أو <code dir="ltr" className="font-bold">AQ....</code> ويزيد طولها عن 35 حرفاً.
+              {keyDiag.source !== 'localStorage' && (
+                <>
+                  {' '}بما أن هذه القيمة مخزّنة في <strong>متغيرات البيئة</strong> وليست في المتصفح، فإن زر الحذف المحلي معطل؛ لتغييرها افتح <strong>Settings &gt; Secrets</strong> في AI Studio (أو <strong>Environment Variables</strong> في Cloudflare Pages) واحذف أو استبدل قيمة <code dir="ltr" className="font-bold">VITE_GEMINI_API_KEY</code> بمفتاح Gemini الصحيح ثم أعد التشغيل أو النشر.
+                </>
+              )}
+            </p>
+          </div>
+        )}
+
         <div className="flex flex-wrap items-center gap-2.5">
           <button
             type="button"
@@ -909,6 +940,11 @@ export const AdminLogsAndDataTab: React.FC<AdminLogsAndDataTabProps> = ({
             type="button"
             disabled={testingKey || !keyDiag.hasLocalOverride}
             onClick={handleClearLocalGeminiKey}
+            title={
+              keyDiag.hasLocalOverride
+                ? 'حذف المفتاح المحفوظ في المتصفح والرجوع لمتغيرات البيئة'
+                : 'معطل لأن المفتاح الحالي قادم من متغيرات البيئة وليس من المتصفح'
+            }
             className="px-4 py-2.5 bg-white hover:bg-rose-50 disabled:opacity-45 border border-[#E6DFD1] hover:border-rose-200 text-rose-800 text-xs font-bold rounded-xl flex items-center gap-2 cursor-pointer transition-colors"
           >
             <Trash2 className="w-4 h-4 text-rose-600" />
@@ -928,7 +964,7 @@ export const AdminLogsAndDataTab: React.FC<AdminLogsAndDataTabProps> = ({
 
         {keyTestResult && (
           <div
-            className={`p-4 rounded-xl border text-xs space-y-1.5 ${
+            className={`p-4 rounded-xl border text-xs space-y-1.5 break-words overflow-hidden ${
               keyTestResult.ok
                 ? 'bg-emerald-50 border-emerald-200 text-emerald-950'
                 : 'bg-rose-50 border-rose-200 text-rose-950'
@@ -940,7 +976,7 @@ export const AdminLogsAndDataTab: React.FC<AdminLogsAndDataTabProps> = ({
               ) : (
                 <XCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
               )}
-              <span>{keyTestResult.message}</span>
+              <span className="min-w-0 break-words">{keyTestResult.message}</span>
             </div>
             <div className="text-[11px] font-mono opacity-80 flex flex-wrap gap-3">
               <span>المصدر: {keyTestResult.sourceLabel}</span>

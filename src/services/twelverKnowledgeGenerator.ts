@@ -56,6 +56,7 @@ export type GeminiApiKeySource = 'vite_env' | 'process_env' | 'localStorage' | '
 
 export interface GeminiApiKeyDiagnostics {
   hasKey: boolean;
+  isValidKeyFormat: boolean;
   source: GeminiApiKeySource;
   sourceLabel: string;
   maskedKey: string;
@@ -64,6 +65,7 @@ export interface GeminiApiKeyDiagnostics {
   hasEnvFallback: boolean;
   envSourceLabel: string | null;
   hadWhitespaceOrQuotes: boolean;
+  ignoredInvalidSourceNote?: string;
 }
 
 export interface GeminiApiKeyTestResult {
@@ -140,6 +142,12 @@ export function sanitizeGeminiApiKey(raw: unknown): string {
   return cleaned;
 }
 
+export function looksLikeGoogleApiKey(raw: unknown): boolean {
+  const clean = sanitizeGeminiApiKey(raw);
+  if (!clean) return false;
+  return /^AIza[0-9A-Za-z_-]{20,}$/.test(clean) || /^AQ\.[0-9A-Za-z._-]{20,}$/.test(clean);
+}
+
 /**
  * Masks an API key showing only first 8 and last 4 chars (e.g., AIzaSyB4...9xQ2).
  */
@@ -198,94 +206,173 @@ function readRawKeySources(): {
   return { localRaw, localPresent, viteRaw, processRaw };
 }
 
-/**
- * Resolves the sanitized active Gemini API key:
- * 1) Environment variable (VITE_GEMINI_API_KEY)
- * 2) Build/runtime environment variable (process.env.GEMINI_API_KEY)
- * 3) Existing localStorage override if present
- */
-export function resolveGeminiApiKey(): string {
-  const { viteRaw, processRaw, localRaw } = readRawKeySources();
-
-  const viteKey = sanitizeGeminiApiKey(viteRaw);
-  if (viteKey) return viteKey;
-
-  const procKey = sanitizeGeminiApiKey(processRaw);
-  if (procKey) return procKey;
-
-  const saved = sanitizeGeminiApiKey(localRaw);
-  if (saved) return saved;
-
-  return '';
-}
-
-export function getGeminiKeyDiagnostics(): GeminiApiKeyDiagnostics {
+function selectActiveGeminiKey(): {
+  key: string;
+  diagnostics: GeminiApiKeyDiagnostics;
+} {
   const { viteRaw, processRaw, localRaw, localPresent } = readRawKeySources();
 
   const viteClean = sanitizeGeminiApiKey(viteRaw);
   const procClean = sanitizeGeminiApiKey(processRaw);
   const localClean = sanitizeGeminiApiKey(localRaw);
 
+  const viteValid = looksLikeGoogleApiKey(viteClean);
+  const procValid = looksLikeGoogleApiKey(procClean);
+  const localValid = looksLikeGoogleApiKey(localClean);
+
   const hasEnvFallback = Boolean(viteClean || procClean);
-  const envSourceLabel = viteClean
-    ? 'متغير البيئة (VITE_GEMINI_API_KEY)'
-    : procClean
-      ? 'متغير البيئة (GEMINI_API_KEY)'
-      : null;
+  const envSourceLabel = procValid
+    ? 'متغير البيئة (GEMINI_API_KEY)'
+    : viteValid
+      ? 'متغير البيئة (VITE_GEMINI_API_KEY)'
+      : viteClean
+        ? 'متغير البيئة (VITE_GEMINI_API_KEY)'
+        : procClean
+          ? 'متغير البيئة (GEMINI_API_KEY)'
+          : null;
+
+  const buildInvalidViteNote = () =>
+    viteClean && !viteValid
+      ? `تم تجاهل القيمة غير الصالحة في VITE_GEMINI_API_KEY (${maskGeminiApiKey(viteClean)} — ${viteClean.length} حرفاً) لأنها ليست مفتاح Google API، وتم الاعتماد تلقائياً على المفتاح الصالح.`
+      : undefined;
+
+  if (viteValid) {
+    return {
+      key: viteClean,
+      diagnostics: {
+        hasKey: true,
+        isValidKeyFormat: true,
+        source: 'vite_env',
+        sourceLabel: 'متغيرات البيئة (VITE_GEMINI_API_KEY)',
+        maskedKey: maskGeminiApiKey(viteClean),
+        keyLength: viteClean.length,
+        hasLocalOverride: localPresent,
+        hasEnvFallback: true,
+        envSourceLabel,
+        hadWhitespaceOrQuotes: viteRaw !== viteClean,
+      },
+    };
+  }
+
+  if (procValid) {
+    return {
+      key: procClean,
+      diagnostics: {
+        hasKey: true,
+        isValidKeyFormat: true,
+        source: 'process_env',
+        sourceLabel: 'متغيرات البيئة (GEMINI_API_KEY)',
+        maskedKey: maskGeminiApiKey(procClean),
+        keyLength: procClean.length,
+        hasLocalOverride: localPresent,
+        hasEnvFallback: true,
+        envSourceLabel,
+        hadWhitespaceOrQuotes: processRaw !== procClean,
+        ignoredInvalidSourceNote: buildInvalidViteNote(),
+      },
+    };
+  }
+
+  if (localValid) {
+    return {
+      key: localClean,
+      diagnostics: {
+        hasKey: true,
+        isValidKeyFormat: true,
+        source: 'localStorage',
+        sourceLabel: 'التخزين المحلي للمتصفح (localStorage)',
+        maskedKey: maskGeminiApiKey(localClean),
+        keyLength: localClean.length,
+        hasLocalOverride: true,
+        hasEnvFallback,
+        envSourceLabel,
+        hadWhitespaceOrQuotes: localRaw !== localClean,
+        ignoredInvalidSourceNote: buildInvalidViteNote(),
+      },
+    };
+  }
 
   if (viteClean) {
     return {
-      hasKey: true,
-      source: 'vite_env',
-      sourceLabel: 'متغيرات البيئة (VITE_GEMINI_API_KEY)',
-      maskedKey: maskGeminiApiKey(viteClean),
-      keyLength: viteClean.length,
-      hasLocalOverride: localPresent,
-      hasEnvFallback: true,
-      envSourceLabel,
-      hadWhitespaceOrQuotes: viteRaw !== viteClean,
+      key: viteClean,
+      diagnostics: {
+        hasKey: true,
+        isValidKeyFormat: false,
+        source: 'vite_env',
+        sourceLabel: 'متغيرات البيئة (VITE_GEMINI_API_KEY)',
+        maskedKey: maskGeminiApiKey(viteClean),
+        keyLength: viteClean.length,
+        hasLocalOverride: localPresent,
+        hasEnvFallback: true,
+        envSourceLabel,
+        hadWhitespaceOrQuotes: viteRaw !== viteClean,
+      },
     };
   }
 
   if (procClean) {
     return {
-      hasKey: true,
-      source: 'process_env',
-      sourceLabel: 'متغيرات البيئة (GEMINI_API_KEY)',
-      maskedKey: maskGeminiApiKey(procClean),
-      keyLength: procClean.length,
-      hasLocalOverride: localPresent,
-      hasEnvFallback: true,
-      envSourceLabel,
-      hadWhitespaceOrQuotes: processRaw !== procClean,
+      key: procClean,
+      diagnostics: {
+        hasKey: true,
+        isValidKeyFormat: false,
+        source: 'process_env',
+        sourceLabel: 'متغيرات البيئة (GEMINI_API_KEY)',
+        maskedKey: maskGeminiApiKey(procClean),
+        keyLength: procClean.length,
+        hasLocalOverride: localPresent,
+        hasEnvFallback: true,
+        envSourceLabel,
+        hadWhitespaceOrQuotes: processRaw !== procClean,
+      },
     };
   }
 
   if (localClean) {
     return {
-      hasKey: true,
-      source: 'localStorage',
-      sourceLabel: 'التخزين المحلي للمتصفح (localStorage)',
-      maskedKey: maskGeminiApiKey(localClean),
-      keyLength: localClean.length,
-      hasLocalOverride: true,
-      hasEnvFallback,
-      envSourceLabel,
-      hadWhitespaceOrQuotes: localRaw !== localClean,
+      key: localClean,
+      diagnostics: {
+        hasKey: true,
+        isValidKeyFormat: false,
+        source: 'localStorage',
+        sourceLabel: 'التخزين المحلي للمتصفح (localStorage)',
+        maskedKey: maskGeminiApiKey(localClean),
+        keyLength: localClean.length,
+        hasLocalOverride: true,
+        hasEnvFallback,
+        envSourceLabel,
+        hadWhitespaceOrQuotes: localRaw !== localClean,
+      },
     };
   }
 
   return {
-    hasKey: false,
-    source: 'none',
-    sourceLabel: 'غير مضبوط في متغيرات البيئة (Settings > Secrets / VITE_GEMINI_API_KEY)',
-    maskedKey: 'غير مضبوط',
-    keyLength: 0,
-    hasLocalOverride: localPresent,
-    hasEnvFallback: false,
-    envSourceLabel: null,
-    hadWhitespaceOrQuotes: false,
+    key: '',
+    diagnostics: {
+      hasKey: false,
+      isValidKeyFormat: false,
+      source: 'none',
+      sourceLabel: 'غير مضبوط في متغيرات البيئة (Settings > Secrets / VITE_GEMINI_API_KEY)',
+      maskedKey: 'غير مضبوط',
+      keyLength: 0,
+      hasLocalOverride: localPresent,
+      hasEnvFallback: false,
+      envSourceLabel: null,
+      hadWhitespaceOrQuotes: false,
+    },
   };
+}
+
+/**
+ * Resolves the sanitized active Gemini API key, prioritizing valid Google API key formats
+ * across VITE_GEMINI_API_KEY, process.env.GEMINI_API_KEY, and localStorage.
+ */
+export function resolveGeminiApiKey(): string {
+  return selectActiveGeminiKey().key;
+}
+
+export function getGeminiKeyDiagnostics(): GeminiApiKeyDiagnostics {
+  return selectActiveGeminiKey().diagnostics;
 }
 
 export function clearLocalGeminiApiKey(): boolean {
@@ -332,8 +419,7 @@ export function formatGeminiEngineError(err: any): string {
 }
 
 export async function testActiveGeminiKey(): Promise<GeminiApiKeyTestResult> {
-  const diag = getGeminiKeyDiagnostics();
-  const apiKey = resolveGeminiApiKey();
+  const { key: apiKey, diagnostics: diag } = selectActiveGeminiKey();
 
   if (!apiKey) {
     return {
@@ -345,6 +431,22 @@ export async function testActiveGeminiKey(): Promise<GeminiApiKeyTestResult> {
       maskedKey: diag.maskedKey,
       message:
         'لا يوجد مفتاح Gemini API مضبوط حالياً. يرجى إضافة المفتاح في Settings > Secrets أو متغير البيئة VITE_GEMINI_API_KEY في Cloudflare Pages ثم إعادة البناء.',
+    };
+  }
+
+  if (!diag.isValidKeyFormat) {
+    const envTargetHint =
+      diag.source === 'localStorage'
+        ? 'اضغط زر «حذف المفتاح المحلي والاعتماد على متغيرات البيئة» أدناه.'
+        : 'القيمة الحالية محفوظة في متغيرات البيئة على المنصة (Settings > Secrets في AI Studio أو Environment Variables في Cloudflare Pages) وليست في متصفحك، لذا لا يمكن حذفها من المتصفح؛ يرجى حذفها أو استبدالها من إعدادات المنصة بمفتاح Gemini الصحيح ثم إعادة تشغيل/نشر التطبيق.';
+    return {
+      ok: false,
+      latencyMs: 0,
+      model: GEMINI_MODEL,
+      source: diag.source,
+      sourceLabel: diag.sourceLabel,
+      maskedKey: diag.maskedKey,
+      message: `القيمة المضبوطة في ${diag.sourceLabel} (${diag.maskedKey} — ${diag.keyLength} حرفاً) ليست مفتاح Google Gemini API صالحاً (مفاتيح Google تبدأ بـ AIza أو AQ. ويكون طولها أطول من 35 حرفاً). ${envTargetHint}`,
     };
   }
 
@@ -384,10 +486,15 @@ export async function testActiveGeminiKey(): Promise<GeminiApiKeyTestResult> {
 }
 
 function getDirectGeminiClient(): GoogleGenAI {
-  const apiKey = resolveGeminiApiKey();
+  const { key: apiKey, diagnostics: diag } = selectActiveGeminiKey();
   if (!apiKey) {
     throw new Error(
       'مفتاح Gemini API غير مضبوط. يرجى إضافته في Settings > Secrets أو متغير البيئة VITE_GEMINI_API_KEY في Cloudflare Pages ثم إعادة البناء.'
+    );
+  }
+  if (!diag.isValidKeyFormat) {
+    throw new Error(
+      `القيمة الموجودة في ${diag.sourceLabel} (${diag.maskedKey}) ليست مفتاح Google Gemini API صالحاً (يجب أن يبدأ بـ AIza أو AQ.). يرجى تصحيح VITE_GEMINI_API_KEY من Settings > Secrets أو Cloudflare Pages.`
     );
   }
   return new GoogleGenAI({ apiKey });
