@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { ArrowRight, ArrowLeft, Users, UserPlus, X, Check, Clock, Layers, Trophy } from 'lucide-react';
 import { CompetitionConfig, ScoringSettings, Team } from '../../types';
+import { spawnTapRipple } from '../../lib/ripple';
 
 const TEAM_COLORS = [
   { id: 'navy', hex: '#0B192C', label: 'كحلي ملكي' },
@@ -17,7 +18,6 @@ interface SetupViewProps {
   onUpdateTeams: (teams: Team[]) => void;
   onBack: () => void;
   onProceedToSelection: () => void;
-  playSound?: (type: 'click' | 'correct' | 'wrong') => void;
 }
 
 export const SetupView: React.FC<SetupViewProps> = ({
@@ -27,7 +27,6 @@ export const SetupView: React.FC<SetupViewProps> = ({
   onUpdateTeams,
   onBack,
   onProceedToSelection,
-  playSound,
 }) => {
   const [participantInputs, setParticipantInputs] = useState<Record<string, string>>({});
   const [validationError, setValidationError] = useState<string | null>(null);
@@ -40,7 +39,6 @@ export const SetupView: React.FC<SetupViewProps> = ({
   };
 
   const handleTeamColorChange = (idx: number, color: string) => {
-    playSound?.('click');
     const next = [...teams];
     next[idx] = { ...next[idx], color };
     onUpdateTeams(next);
@@ -50,7 +48,6 @@ export const SetupView: React.FC<SetupViewProps> = ({
     const team = teams[idx];
     const raw = (participantInputs[team.id] || '').trim();
     if (!raw) return;
-    playSound?.('click');
     const currentList = team.participants || [];
     if (currentList.includes(raw)) return;
     const next = [...teams];
@@ -60,7 +57,6 @@ export const SetupView: React.FC<SetupViewProps> = ({
   };
 
   const handleRemoveParticipant = (teamIdx: number, pIdx: number) => {
-    playSound?.('click');
     const team = teams[teamIdx];
     const nextList = (team.participants || []).filter((_, i) => i !== pIdx);
     const next = [...teams];
@@ -71,11 +67,9 @@ export const SetupView: React.FC<SetupViewProps> = ({
   const handleContinue = () => {
     const hasEmptyName = teams.some((t) => !t.name.trim());
     if (hasEmptyName) {
-      playSound?.('wrong');
       setValidationError('يرجى كتابة اسم واضح لكل فريق قبل المتابعة لاختيار الأقسام.');
       return;
     }
-    playSound?.('correct');
     onProceedToSelection();
   };
 
@@ -93,11 +87,9 @@ export const SetupView: React.FC<SetupViewProps> = ({
 
         <button
           type="button"
-          onClick={() => {
-            playSound?.('click');
-            onBack();
-          }}
-          className="min-h-[44px] px-4 py-2.5 bg-white border border-[#E6DFD1] hover:bg-[#F3EFE6] text-[#0B192C] font-bold text-xs rounded-xl flex items-center gap-2 cursor-pointer gpu-interactive"
+          onPointerDown={(e) => spawnTapRipple(e, 'navy')}
+          onClick={onBack}
+          className="min-h-[44px] px-4 py-2.5 bg-white border border-[#E6DFD1] hover:bg-[#F3EFE6] text-[#0B192C] font-bold text-xs rounded-xl flex items-center gap-2 cursor-pointer btn-tactile btn-ripple"
         >
           <ArrowRight className="w-4 h-4" />
           <span>العودة للرئيسية</span>
@@ -199,7 +191,7 @@ export const SetupView: React.FC<SetupViewProps> = ({
                           key={c.id}
                           type="button"
                           onClick={() => handleTeamColorChange(idx, c.hex)}
-                          className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 border transition-colors cursor-pointer ${
+                          className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 border btn-tactile cursor-pointer ${
                             active
                               ? 'border-[#0B192C] bg-[#F3EFE6] text-[#0B192C]'
                               : 'border-[#E6DFD1] bg-white text-slate-600 hover:bg-[#FAF7F2]'
@@ -237,8 +229,9 @@ export const SetupView: React.FC<SetupViewProps> = ({
                     />
                     <button
                       type="button"
+                      onPointerDown={(e) => spawnTapRipple(e, 'light')}
                       onClick={() => handleAddParticipant(idx)}
-                      className="px-4 py-2.5 bg-[#0B192C] hover:bg-[#13253E] text-white text-xs font-bold rounded-xl flex items-center gap-1.5 cursor-pointer shrink-0"
+                      className="px-4 py-2.5 bg-[#0B192C] hover:bg-[#13253E] text-white text-xs font-bold rounded-xl flex items-center gap-1.5 cursor-pointer shrink-0 btn-tactile btn-ripple"
                     >
                       <UserPlus className="w-4 h-4 text-[#C9A24D]" />
                       <span>إضافة</span>
@@ -284,12 +277,13 @@ export const SetupView: React.FC<SetupViewProps> = ({
       <div className="flex justify-end">
         <button
           type="button"
+          onPointerDown={(e) => spawnTapRipple(e, 'gold')}
           onClick={handleContinue}
-          className="w-full sm:w-auto min-h-[52px] px-6 sm:px-8 py-3.5 bg-[#0B192C] hover:bg-[#13253E] text-white font-display font-extrabold text-sm sm:text-base rounded-2xl shadow-lg flex items-center justify-center gap-3 cursor-pointer gpu-interactive"
+          className="group w-full sm:w-auto min-h-[52px] px-6 sm:px-8 py-3.5 bg-[#0B192C] hover:bg-[#13253E] hover:shadow-[0_0_25px_rgba(212,175,55,0.35)] text-white font-display font-extrabold text-sm sm:text-base rounded-2xl shadow-lg flex items-center justify-center gap-3 cursor-pointer btn-tactile animate-gold-shimmer btn-ripple"
         >
           <Check className="w-5 h-5 text-[#C9A24D] shrink-0" />
           <span>حفظ الفرق والانتقال لاختيار الأقسام</span>
-          <ArrowLeft className="w-5 h-5 shrink-0" />
+          <ArrowLeft className="w-5 h-5 shrink-0 transition-transform duration-200 group-hover:-translate-x-1" />
         </button>
       </div>
     </div>

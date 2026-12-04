@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   Sparkles,
   BookOpen,
@@ -21,13 +21,16 @@ import {
   ScoringSettings,
 } from '../../types';
 import {
+  fetchServerGeminiKeyDiagnostics,
   GeneratedGroundedQuestion,
+  GeminiApiKeyDiagnostics,
   GeminiApiKeyTestResult,
   getGeminiKeyDiagnostics,
   testActiveGeminiKey,
   twelverKnowledgeGenerator,
 } from '../../services/twelverKnowledgeGenerator';
 import { dataService } from '../../lib/dataService';
+import { spawnTapRipple } from '../../lib/ripple';
 import { DIFFICULTY_LABELS, QUESTION_TYPE_LABELS } from '../../constants';
 
 interface AdminAiGeneratorTabProps {
@@ -59,7 +62,11 @@ export const AdminAiGeneratorTab: React.FC<AdminAiGeneratorTabProps> = ({
   const [savedSuccess, setSavedSuccess] = useState<string | null>(null);
   const [testingKey, setTestingKey] = useState(false);
   const [keyTestResult, setKeyTestResult] = useState<GeminiApiKeyTestResult | null>(null);
-  const keyDiag = getGeminiKeyDiagnostics();
+  const [keyDiag, setKeyDiag] = useState<GeminiApiKeyDiagnostics>(() => getGeminiKeyDiagnostics());
+
+  useEffect(() => {
+    void fetchServerGeminiKeyDiagnostics().then(setKeyDiag);
+  }, []);
 
   const handleTestKey = async () => {
     if (testingKey) return;
@@ -68,6 +75,8 @@ export const AdminAiGeneratorTab: React.FC<AdminAiGeneratorTabProps> = ({
     try {
       const res = await testActiveGeminiKey();
       setKeyTestResult(res);
+      const updated = await fetchServerGeminiKeyDiagnostics();
+      setKeyDiag(updated);
     } finally {
       setTestingKey(false);
     }
@@ -232,8 +241,11 @@ export const AdminAiGeneratorTab: React.FC<AdminAiGeneratorTabProps> = ({
             <button
               type="button"
               disabled={testingKey}
+              onPointerDown={(e) => {
+                if (!testingKey) spawnTapRipple(e, 'gold');
+              }}
               onClick={handleTestKey}
-              className="px-3.5 py-1.5 rounded-xl bg-[#C9A24D] hover:bg-[#D9B768] disabled:opacity-55 text-[#0B192C] text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
+              className="px-3.5 py-1.5 rounded-xl bg-[#C9A24D] hover:bg-[#D9B768] hover:shadow-[0_0_18px_rgba(212,175,55,0.45)] disabled:opacity-55 text-[#0B192C] text-xs font-extrabold flex items-center gap-1.5 cursor-pointer btn-tactile btn-ripple"
             >
               {testingKey ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Zap className="w-3.5 h-3.5" />}
               <span>اختبار صلاحية المفتاح الآن ⚡</span>
@@ -383,20 +395,34 @@ export const AdminAiGeneratorTab: React.FC<AdminAiGeneratorTabProps> = ({
             <button
               type="button"
               disabled={isGenerating || !activeCategory}
+              onPointerDown={(e) => {
+                if (!isGenerating && activeCategory) spawnTapRipple(e, 'gold');
+              }}
               onClick={() => handleGenerate(true)}
-              className="px-5 py-3 bg-[#C9A24D] hover:bg-[#D9B768] disabled:opacity-50 text-[#0B192C] text-xs font-extrabold rounded-xl flex items-center gap-2 cursor-pointer shadow-sm"
+              className="group px-5 py-3 bg-[#C9A24D] hover:bg-[#D9B768] hover:shadow-[0_0_25px_rgba(212,175,55,0.45)] disabled:opacity-50 text-[#0B192C] text-xs font-extrabold rounded-xl flex items-center gap-2 cursor-pointer shadow-sm btn-tactile animate-gold-shimmer btn-ripple"
             >
-              {isGenerating ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
+              {isGenerating ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <Sparkles className="w-4 h-4 transition-transform duration-300 group-hover:rotate-12 group-hover:scale-110" />
+              )}
               <span>توليد متدرج مقفول على القسم (20 / 40 / 60) 🎯</span>
             </button>
 
             <button
               type="button"
               disabled={isGenerating || !activeCategory}
+              onPointerDown={(e) => {
+                if (!isGenerating && activeCategory) spawnTapRipple(e, 'gold');
+              }}
               onClick={() => handleGenerate(false)}
-              className="px-6 py-3 bg-[#0B192C] hover:bg-[#13253E] disabled:opacity-50 text-white text-xs font-bold rounded-xl flex items-center gap-2 cursor-pointer"
+              className="group px-6 py-3 bg-[#0B192C] hover:bg-[#13253E] hover:shadow-[0_0_20px_rgba(201,162,77,0.3)] disabled:opacity-50 text-white text-xs font-bold rounded-xl flex items-center gap-2 cursor-pointer btn-tactile btn-ripple"
             >
-              {isGenerating ? <Loader2 className="w-4 h-4 animate-spin text-[#C9A24D]" /> : <Sparkles className="w-4 h-4 text-[#C9A24D]" />}
+              {isGenerating ? (
+                <Loader2 className="w-4 h-4 animate-spin text-[#C9A24D]" />
+              ) : (
+                <Sparkles className="w-4 h-4 text-[#C9A24D] transition-transform duration-300 group-hover:rotate-12" />
+              )}
               <span>{isGenerating ? 'جاري التوليد المقفول على القسم...' : 'توليد الأسئلة حسب الإعدادات'}</span>
             </button>
           </div>
@@ -441,8 +467,11 @@ export const AdminAiGeneratorTab: React.FC<AdminAiGeneratorTabProps> = ({
             <button
               type="button"
               disabled={isSaving}
+              onPointerDown={(e) => {
+                if (!isSaving) spawnTapRipple(e, 'light');
+              }}
               onClick={handleSaveGenerated}
-              className="px-6 py-3 bg-[#0F766E] hover:bg-[#0D5F59] text-white text-xs font-bold rounded-xl flex items-center gap-2 cursor-pointer"
+              className="px-6 py-3 bg-[#0F766E] hover:bg-[#0D5F59] hover:shadow-[0_0_18px_rgba(15,118,110,0.4)] text-white text-xs font-bold rounded-xl flex items-center gap-2 cursor-pointer btn-tactile btn-ripple"
             >
               {isSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
               <span>حفظ جميع الأسئلة في البنك</span>

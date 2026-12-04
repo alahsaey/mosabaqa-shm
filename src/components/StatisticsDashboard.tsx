@@ -39,10 +39,9 @@ interface StatisticsDashboardProps {
   onBack: () => void;
   isAdmin: boolean;
   currentUserId?: string;
-  playSound?: (type: 'correct' | 'wrong' | 'victory' | 'intro' | 'click') => void;
 }
 
-export default function StatisticsDashboard({ onBack, isAdmin, currentUserId, playSound }: StatisticsDashboardProps) {
+export default function StatisticsDashboard({ onBack, isAdmin, currentUserId }: StatisticsDashboardProps) {
   const [sessions, setSessions] = useState<DBGameSession[]>([]);
   const [loading, setLoading] = useState(true);
   const [logoUrl, setLogoUrl] = useState<string>('');
@@ -77,7 +76,6 @@ export default function StatisticsDashboard({ onBack, isAdmin, currentUserId, pl
   }, [isAdmin, currentUserId]);
 
   const handleExportCSV = () => {
-    playSound?.('click');
     if (!stats || sessions.length === 0) return;
 
     // Build CSV Content
@@ -353,7 +351,7 @@ export default function StatisticsDashboard({ onBack, isAdmin, currentUserId, pl
           <div className="flex items-center gap-4">
             <div className="flex bg-slate-100 p-1 rounded-2xl border border-slate-200">
               <button 
-                onClick={() => { playSound?.('click'); setLastDayOnly(true); }}
+                onClick={() => setLastDayOnly(true)}
                 aria-pressed={lastDayOnly}
                 className={`px-4 py-2 text-[10px] font-black rounded-xl transition-all flex items-center gap-2 ${lastDayOnly ? 'bg-white text-indigo-600 shadow-sm' : 'text-slate-400 hover:text-slate-600'}`}
               >
@@ -361,7 +359,7 @@ export default function StatisticsDashboard({ onBack, isAdmin, currentUserId, pl
                 آخر يوم
               </button>
               <button 
-                onClick={() => { playSound?.('click'); setLastDayOnly(false); }}
+                onClick={() => setLastDayOnly(false)}
                 aria-pressed={!lastDayOnly}
                 className={`px-4 py-2 text-[10px] font-black rounded-xl transition-all flex items-center gap-2 ${!lastDayOnly ? 'bg-white text-indigo-600 shadow-sm' : 'text-slate-400 hover:text-slate-600'}`}
               >
@@ -372,7 +370,7 @@ export default function StatisticsDashboard({ onBack, isAdmin, currentUserId, pl
 
             <div className="flex bg-slate-100 p-1 rounded-2xl border border-slate-200">
               <button 
-                onClick={() => { playSound?.('click'); setValueType('score'); }}
+                onClick={() => setValueType('score')}
                 aria-pressed={valueType === 'score'}
                 className={`px-4 py-2 text-xs font-black rounded-xl transition-all flex items-center gap-2 ${valueType === 'score' ? 'bg-white text-indigo-600 shadow-sm' : 'text-slate-400 hover:text-slate-600'}`}
               >
@@ -380,7 +378,7 @@ export default function StatisticsDashboard({ onBack, isAdmin, currentUserId, pl
                 النقاط
               </button>
               <button 
-                onClick={() => { playSound?.('click'); setValueType('percentage'); }}
+                onClick={() => setValueType('percentage')}
                 aria-pressed={valueType === 'percentage'}
                 className={`px-4 py-2 text-xs font-black rounded-xl transition-all flex items-center gap-2 ${valueType === 'percentage' ? 'bg-white text-indigo-600 shadow-sm' : 'text-slate-400 hover:text-slate-600'}`}
               >
@@ -390,7 +388,7 @@ export default function StatisticsDashboard({ onBack, isAdmin, currentUserId, pl
             </div>
             {isAdmin && stats && stats.totalGames > 0 && (
               <button 
-                onClick={() => { playSound?.('click'); handleExportCSV(); }}
+                onClick={handleExportCSV}
                 aria-label="تصدير الإحصائيات بصيغة CSV"
                 className="flex items-center gap-2 px-6 py-3 bg-indigo-50 text-indigo-600 font-black rounded-2xl hover:bg-indigo-100 transition-all border border-indigo-100"
               >
@@ -399,7 +397,7 @@ export default function StatisticsDashboard({ onBack, isAdmin, currentUserId, pl
               </button>
             )}
             <button 
-              onClick={() => { playSound?.('click'); onBack(); }}
+              onClick={onBack}
               aria-label="العودة للمسابقة"
               className="flex items-center gap-2 px-6 py-4 bg-slate-100 text-slate-600 font-black rounded-2xl hover:bg-slate-200 transition-all border border-slate-200"
             >
@@ -745,7 +743,7 @@ export default function StatisticsDashboard({ onBack, isAdmin, currentUserId, pl
                 {totalPages > 1 && (
                   <div className="flex items-center justify-center gap-2 pt-4">
                     <button 
-                      onClick={() => { playSound?.('click'); setCurrentPage(prev => Math.max(1, prev - 1)); }}
+                      onClick={() => setCurrentPage(prev => Math.max(1, prev - 1))}
                       disabled={currentPage === 1}
                       className="px-4 py-2 bg-white border border-slate-100 rounded-xl text-xs font-black text-slate-600 disabled:opacity-40 hover:bg-slate-50 transition-all"
                     >
@@ -755,7 +753,7 @@ export default function StatisticsDashboard({ onBack, isAdmin, currentUserId, pl
                       {[...Array(totalPages)].map((_, i) => (
                         <button
                           key={i}
-                          onClick={() => { playSound?.('click'); setCurrentPage(i + 1); }}
+                          onClick={() => setCurrentPage(i + 1)}
                           className={`w-8 h-8 rounded-xl flex items-center justify-center text-xs font-black transition-all ${currentPage === i + 1 ? 'bg-indigo-600 text-white shadow-lg shadow-indigo-100' : 'bg-white text-slate-400 hover:bg-slate-50 border border-slate-100'}`}
                         >
                           {i + 1}
@@ -763,7 +761,7 @@ export default function StatisticsDashboard({ onBack, isAdmin, currentUserId, pl
                       ))}
                     </div>
                     <button 
-                      onClick={() => { playSound?.('click'); setCurrentPage(prev => Math.min(totalPages, prev + 1)); }}
+                      onClick={() => setCurrentPage(prev => Math.min(totalPages, prev + 1))}
                       disabled={currentPage === totalPages}
                       className="px-4 py-2 bg-white border border-slate-100 rounded-xl text-xs font-black text-slate-600 disabled:opacity-40 hover:bg-slate-50 transition-all"
                     >

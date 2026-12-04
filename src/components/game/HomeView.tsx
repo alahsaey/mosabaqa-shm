@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { Category, CompetitionConfig, ScoringSettings } from '../../types';
 import { BRAND_ASSETS, getBespokeCategoryImage, resolveCategoryImage } from '../../lib/assets';
+import { spawnTapRipple } from '../../lib/ripple';
 import { BrandIcon } from '../ui/BrandIcon';
 import { DIFFICULTY_LABELS } from '../../constants';
 
@@ -106,30 +107,33 @@ export const HomeView: React.FC<HomeViewProps> = ({
             <div className="flex flex-wrap items-center gap-2.5 sm:gap-3 pt-1">
               <button
                 type="button"
+                onPointerDown={(e) => spawnTapRipple(e, 'gold')}
                 onClick={onStartNewGame}
-                className="w-full sm:w-auto min-h-[48px] px-6 sm:px-7 py-3.5 bg-[#C9A24D] hover:bg-[#D9B768] text-[#0B192C] font-display font-extrabold text-base sm:text-lg rounded-2xl shadow-lg gpu-interactive flex items-center justify-center gap-2.5 cursor-pointer"
+                className="group w-full sm:w-auto min-h-[48px] px-6 sm:px-7 py-3.5 bg-[#C9A24D] hover:bg-[#D9B768] hover:shadow-[0_0_25px_rgba(212,175,55,0.45)] text-[#0B192C] font-display font-extrabold text-base sm:text-lg rounded-2xl shadow-lg btn-tactile animate-gold-shimmer btn-ripple flex items-center justify-center gap-2.5 cursor-pointer"
               >
-                <Play className="w-5 h-5 fill-current shrink-0" />
+                <Play className="w-5 h-5 fill-current shrink-0 transition-transform duration-200 group-hover:scale-110 group-hover:-translate-x-0.5" />
                 <span>بدء مسابقة جديدة</span>
               </button>
 
               {hasSavedActiveGame && (
                 <button
                   type="button"
+                  onPointerDown={(e) => spawnTapRipple(e, 'light')}
                   onClick={onResumeGame}
-                  className="w-full sm:w-auto min-h-[48px] px-5 sm:px-6 py-3.5 bg-[#13253E] hover:bg-[#1D3554] text-[#FAF7F2] border border-[#C9A24D]/45 font-bold text-sm sm:text-base rounded-2xl gpu-interactive flex items-center justify-center gap-2 cursor-pointer"
+                  className="group w-full sm:w-auto min-h-[48px] px-5 sm:px-6 py-3.5 bg-[#13253E] hover:bg-[#1D3554] hover:border-[#C9A24D] text-[#FAF7F2] border border-[#C9A24D]/45 font-bold text-sm sm:text-base rounded-2xl btn-tactile btn-ripple flex items-center justify-center gap-2 cursor-pointer"
                 >
-                  <RotateCcw className="w-4 h-4 text-[#C9A24D] shrink-0" />
+                  <RotateCcw className="w-4 h-4 text-[#C9A24D] shrink-0 transition-transform duration-300 group-hover:-rotate-45" />
                   <span>استئناف المسابقة الحالية</span>
                 </button>
               )}
 
               <button
                 type="button"
+                onPointerDown={(e) => spawnTapRipple(e, 'light')}
                 onClick={onOpenSettings}
-                className="w-full sm:w-auto min-h-[48px] px-5 py-3.5 bg-white/10 hover:bg-white/15 text-white border border-white/15 font-semibold text-sm rounded-2xl gpu-interactive flex items-center justify-center gap-2 cursor-pointer"
+                className="group w-full sm:w-auto min-h-[48px] px-5 py-3.5 bg-white/10 hover:bg-white/15 text-white border border-white/15 font-semibold text-sm rounded-2xl btn-tactile btn-ripple flex items-center justify-center gap-2 cursor-pointer"
               >
-                <Settings className="w-4 h-4 text-[#C9A24D] shrink-0" />
+                <Settings className="w-4 h-4 text-[#C9A24D] shrink-0 transition-transform duration-300 group-hover:rotate-45" />
                 <span>خيارات المسابقة</span>
               </button>
             </div>
@@ -174,8 +178,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
             <button
               type="button"
+              onPointerDown={(e) => spawnTapRipple(e, 'light')}
               onClick={onOpenAdmin}
-              className="w-full py-2.5 px-4 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-bold text-[#D9B768] flex items-center justify-center gap-2 transition-colors cursor-pointer"
+              className="w-full py-2.5 px-4 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-bold text-[#D9B768] flex items-center justify-center gap-2 btn-tactile btn-ripple cursor-pointer"
             >
               <ShieldCheck className="w-4 h-4" />
               <span>بوابة المشرف والمصادر المعتمدة</span>
@@ -244,10 +249,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
           </div>
           <button
             type="button"
+            onPointerDown={(e) => spawnTapRipple(e, 'gold')}
             onClick={onStartNewGame}
-            className="px-4 py-2.5 bg-[#0B192C] hover:bg-[#13253E] text-white text-xs font-bold rounded-xl transition-colors flex items-center gap-2 cursor-pointer"
+            className="group px-4 py-2.5 bg-[#0B192C] hover:bg-[#13253E] hover:shadow-[0_0_20px_rgba(201,162,77,0.3)] text-white text-xs font-bold rounded-xl btn-tactile btn-ripple flex items-center gap-2 cursor-pointer"
           >
-            <Sparkles className="w-4 h-4 text-[#C9A24D]" />
+            <Sparkles className="w-4 h-4 text-[#C9A24D] transition-transform duration-300 group-hover:rotate-12 group-hover:scale-110" />
             <span>اختيار الأقسام والبدء</span>
           </button>
         </div>

@@ -46,6 +46,7 @@ import { areVideoClipsApproved } from '../../services/videoService';
 import { computeEffectiveTimerSnapshot, timeSyncService } from '../../services/timeSyncService';
 import { SoundEffectType } from '../../services/soundService';
 import { getBespokeCategoryImage, resolveCategoryImage } from '../../lib/assets';
+import { spawnTapRipple } from '../../lib/ripple';
 import {
   drawThreeThirteenBoard,
   questionHistoryService,
@@ -723,8 +724,8 @@ export const GameStageView: React.FC<GameStageViewProps> = ({
                     onSwitchTurn(team.id);
                   }
                 }}
-                className={`${session.teams.length <= 2 ? 'md:col-span-5' : ''} rounded-2xl p-3 sm:p-4 border-2 gpu-interactive text-right relative overflow-hidden ${
-                  !selectedQuestion ? 'cursor-pointer' : ''
+                className={`${session.teams.length <= 2 ? 'md:col-span-5' : ''} rounded-2xl p-3 sm:p-4 border-2 text-right relative overflow-hidden ${
+                  !selectedQuestion ? 'cursor-pointer btn-tactile' : 'transition-colors duration-200'
                 } ${
                   isTurn
                     ? isTvBroadcastMode
@@ -811,7 +812,7 @@ export const GameStageView: React.FC<GameStageViewProps> = ({
                             ? 'bg-white/5 border-white/10 text-slate-500 line-through'
                             : 'bg-slate-100 border-slate-200 text-slate-400 line-through'
                           : isTeamDoubleArmed
-                            ? 'bg-[#C9A24D] border-[#F4D98E] text-[#0B192C]'
+                            ? 'bg-[#C9A24D] border-[#F4D98E] text-[#0B192C] animate-lifeline-glow-gold shadow-[0_0_12px_rgba(212,175,55,0.55)]'
                             : isTurn
                               ? 'bg-[#C9A24D]/20 border-[#C9A24D]/50 text-[#F4D98E]'
                               : 'bg-[#FAF7F2] border-[#C9A24D]/50 text-[#9B7729]'
@@ -885,11 +886,12 @@ export const GameStageView: React.FC<GameStageViewProps> = ({
             {sessionId && (
               <button
                 type="button"
+                onPointerDown={(e) => spawnTapRipple(e, 'navy')}
                 onClick={() => {
                   playSound?.('click');
                   setShowSpectatorQr((v) => !v);
                 }}
-                className={`${session.teams.length <= 2 ? 'w-full' : ''} py-1.5 px-3 rounded-lg bg-[#FAF7F2] hover:bg-[#F3EFE6] border border-[#E6DFD1] text-[#0B192C] text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer`}
+                className={`${session.teams.length <= 2 ? 'w-full' : ''} py-1.5 px-3 rounded-lg bg-[#FAF7F2] hover:bg-[#F3EFE6] border border-[#E6DFD1] text-[#0B192C] text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer btn-tactile btn-ripple`}
               >
                 <QrCode className="w-3.5 h-3.5 text-[#9B7729]" />
                 <span>مشاركة الجمهور</span>
@@ -898,11 +900,12 @@ export const GameStageView: React.FC<GameStageViewProps> = ({
 
             <button
               type="button"
+              onPointerDown={(e) => spawnTapRipple(e, 'gold')}
               onClick={() => {
                 playSound?.('victory');
                 onFinishCompetition();
               }}
-              className={`${session.teams.length <= 2 ? 'w-full' : ''} py-1.5 px-3 rounded-lg bg-[#0B192C] hover:bg-[#13253E] text-[#D9B768] text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer`}
+              className={`${session.teams.length <= 2 ? 'w-full' : ''} py-1.5 px-3 rounded-lg bg-[#0B192C] hover:bg-[#13253E] hover:shadow-[0_0_16px_rgba(201,162,77,0.3)] text-[#D9B768] text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer btn-tactile btn-ripple`}
             >
               <Flag className="w-3.5 h-3.5" />
               <span>إنهاء وإعلان النتيجة</span>
@@ -928,8 +931,9 @@ export const GameStageView: React.FC<GameStageViewProps> = ({
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
+              onPointerDown={(e) => spawnTapRipple(e, 'light')}
               onClick={handleCopySpectator}
-              className="px-4 py-2 bg-[#0B192C] text-white text-xs font-bold rounded-xl flex items-center gap-1.5 cursor-pointer"
+              className="px-4 py-2 bg-[#0B192C] text-white text-xs font-bold rounded-xl flex items-center gap-1.5 cursor-pointer btn-tactile btn-ripple"
             >
               {copiedSpectatorLink ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
               <span>{copiedSpectatorLink ? 'تم نسخ الرابط' : 'نسخ رابط المتابعة'}</span>
@@ -950,11 +954,12 @@ export const GameStageView: React.FC<GameStageViewProps> = ({
             <div className="flex items-center gap-3 text-right min-w-0">
               <button
                 type="button"
+                onPointerDown={(e) => spawnTapRipple(e, 'light')}
                 onClick={() => {
                   playSound?.('click');
                   onBackToBoard();
                 }}
-                className="min-h-[44px] px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-bold text-slate-100 flex items-center gap-1.5 cursor-pointer shrink-0 gpu-interactive"
+                className="min-h-[44px] px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-bold text-slate-100 flex items-center gap-1.5 cursor-pointer shrink-0 btn-tactile btn-ripple"
               >
                 <ArrowRight className="w-4 h-4" />
                 <span>اللوحة</span>
@@ -1104,6 +1109,11 @@ export const GameStageView: React.FC<GameStageViewProps> = ({
                 <button
                   type="button"
                   disabled={Boolean(answeringTeam.lifelines?.swapQuestionUsed) || swappingQuestion}
+                  onPointerDown={(e) => {
+                    if (!answeringTeam.lifelines?.swapQuestionUsed && !swappingQuestion) {
+                      spawnTapRipple(e, 'gold');
+                    }
+                  }}
                   onClick={async () => {
                     if (swappingQuestion) return;
                     setSwappingQuestion(true);
@@ -1121,16 +1131,16 @@ export const GameStageView: React.FC<GameStageViewProps> = ({
                       setSwappingQuestion(false);
                     }
                   }}
-                  className={`px-3.5 py-2 rounded-xl border text-xs font-bold inline-flex items-center gap-1.5 transition-all ${
+                  className={`group px-3.5 py-2 rounded-xl border text-xs font-bold inline-flex items-center gap-1.5 btn-tactile btn-ripple ${
                     answeringTeam.lifelines?.swapQuestionUsed
                       ? 'bg-white/5 border-white/10 text-slate-500 cursor-not-allowed line-through'
-                      : 'bg-emerald-950/70 hover:bg-emerald-900/80 border-emerald-400/50 text-emerald-200 cursor-pointer'
+                      : 'bg-emerald-950/75 hover:bg-emerald-900/85 hover:shadow-[0_0_20px_rgba(16,185,129,0.35)] border-emerald-400/60 text-emerald-100 animate-lifeline-glow cursor-pointer'
                   }`}
                 >
                   {swappingQuestion ? (
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
                   ) : (
-                    <Repeat2 className="w-3.5 h-3.5" />
+                    <Repeat2 className="w-3.5 h-3.5 transition-transform duration-300 group-hover:rotate-180" />
                   )}
                   <span>
                     {answeringTeam.lifelines?.swapQuestionUsed ? 'تبديل السؤال (مُستخدمة)' : 'تبديل السؤال'}
@@ -1140,17 +1150,22 @@ export const GameStageView: React.FC<GameStageViewProps> = ({
                 <button
                   type="button"
                   disabled={Boolean(answeringTeam.lifelines?.extraTimeUsed)}
+                  onPointerDown={(e) => {
+                    if (!answeringTeam.lifelines?.extraTimeUsed) {
+                      spawnTapRipple(e, 'gold');
+                    }
+                  }}
                   onClick={async () => {
                     await onAddExtraTime();
                     setStatusFeedback(`تمت إضافة +30 ثانية إضافية لـ ${answeringTeam.name}!`);
                   }}
-                  className={`px-3.5 py-2 rounded-xl border text-xs font-bold inline-flex items-center gap-1.5 transition-all ${
+                  className={`group px-3.5 py-2 rounded-xl border text-xs font-bold inline-flex items-center gap-1.5 btn-tactile btn-ripple ${
                     answeringTeam.lifelines?.extraTimeUsed
                       ? 'bg-white/5 border-white/10 text-slate-500 cursor-not-allowed line-through'
-                      : 'bg-sky-950/70 hover:bg-sky-900/80 border-sky-400/50 text-sky-200 cursor-pointer'
+                      : 'bg-sky-950/75 hover:bg-sky-900/85 hover:shadow-[0_0_20px_rgba(56,189,248,0.35)] border-sky-400/60 text-sky-100 animate-lifeline-glow cursor-pointer'
                   }`}
                 >
-                  <Clock3 className="w-3.5 h-3.5" />
+                  <Clock3 className="w-3.5 h-3.5 transition-transform duration-200 group-hover:scale-110" />
                   <span>
                     {answeringTeam.lifelines?.extraTimeUsed ? 'وقت إضافي +30 ث (مُستخدمة)' : 'وقت إضافي +30 ثانية'}
                   </span>
@@ -1189,8 +1204,9 @@ export const GameStageView: React.FC<GameStageViewProps> = ({
               </div>
               <button
                 type="button"
+                onPointerDown={(e) => spawnTapRipple(e, 'light')}
                 onClick={onBackToBoard}
-                className="px-4 py-2 rounded-xl bg-white/15 hover:bg-white/20 text-white text-xs font-bold cursor-pointer"
+                className="px-4 py-2 rounded-xl bg-white/15 hover:bg-white/20 text-white text-xs font-bold cursor-pointer btn-tactile btn-ripple"
               >
                 العودة للوحة الآن
               </button>
@@ -1209,8 +1225,9 @@ export const GameStageView: React.FC<GameStageViewProps> = ({
               {isResolved && (
                 <button
                   type="button"
+                  onPointerDown={(e) => spawnTapRipple(e, 'light')}
                   onClick={onBackToBoard}
-                  className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold cursor-pointer"
+                  className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold cursor-pointer btn-tactile btn-ripple"
                 >
                   العودة للوحة الأسئلة
                 </button>
@@ -1302,12 +1319,19 @@ export const GameStageView: React.FC<GameStageViewProps> = ({
                         key={idx}
                         type="button"
                         disabled={answerRevealed || isQuestionLocked}
+                        onPointerDown={(e) => {
+                          if (!answerRevealed && !isQuestionLocked) {
+                            spawnTapRipple(e, isPicked ? 'gold' : 'light');
+                          }
+                        }}
                         onClick={() => {
                           playSound?.('click');
                           setSelectedOption(opt);
                         }}
-                        className={`tv-option-card min-h-[54px] p-3.5 sm:p-4 rounded-2xl border text-right font-bold fluid-option-text gpu-interactive flex items-center gap-3 ${
-                          answerRevealed || isQuestionLocked ? 'cursor-not-allowed' : 'cursor-pointer'
+                        className={`tv-option-card min-h-[54px] p-3.5 sm:p-4 rounded-2xl border text-right font-bold fluid-option-text btn-tactile flex items-center gap-3 ${
+                          answerRevealed || isQuestionLocked
+                            ? 'cursor-not-allowed'
+                            : 'btn-ripple hover:shadow-[0_0_16px_rgba(201,162,77,0.22)] cursor-pointer'
                         } ${styleClass}`}
                       >
                         <span className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg bg-black/25 flex items-center justify-center font-mono text-sm sm:text-base shrink-0">
@@ -1324,8 +1348,17 @@ export const GameStageView: React.FC<GameStageViewProps> = ({
                     <button
                       type="button"
                       disabled={!selectedOption || isQuestionLocked}
+                      onPointerDown={(e) => {
+                        if (selectedOption && !isQuestionLocked) {
+                          spawnTapRipple(e, 'gold');
+                        }
+                      }}
                       onClick={handleConfirmOption}
-                      className="w-full sm:w-auto min-h-[50px] px-7 py-3 bg-[#C9A24D] hover:bg-[#D9B768] disabled:opacity-40 disabled:cursor-not-allowed text-[#0B192C] font-display font-extrabold text-sm sm:text-base rounded-xl cursor-pointer gpu-interactive"
+                      className={`w-full sm:w-auto min-h-[50px] px-7 py-3 bg-[#C9A24D] hover:bg-[#D9B768] disabled:opacity-40 disabled:cursor-not-allowed text-[#0B192C] font-display font-extrabold text-sm sm:text-base rounded-xl cursor-pointer btn-tactile btn-ripple ${
+                        selectedOption && !isQuestionLocked
+                          ? 'animate-gold-shimmer hover:shadow-[0_0_25px_rgba(212,175,55,0.45)]'
+                          : ''
+                      }`}
                     >
                       اعتماد الإجابة لـ {answeringTeam?.name}
                     </button>
@@ -1339,9 +1372,10 @@ export const GameStageView: React.FC<GameStageViewProps> = ({
               {!hintText && !answerRevealed && !isQuestionLocked && (
                 <button
                   type="button"
+                  onPointerDown={(e) => spawnTapRipple(e, 'gold')}
                   onClick={handleRequestHint}
                   disabled={loadingHint}
-                  className="px-4 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-[#D9B768] text-xs font-bold flex items-center gap-2 cursor-pointer"
+                  className="px-4 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-[#D9B768] text-xs font-bold flex items-center gap-2 cursor-pointer btn-tactile btn-ripple"
                 >
                   {loadingHint ? <Loader2 className="w-4 h-4 animate-spin" /> : <Lightbulb className="w-4 h-4" />}
                   <span>عرض تلميح علمي</span>
@@ -1351,6 +1385,7 @@ export const GameStageView: React.FC<GameStageViewProps> = ({
               {!answerRevealed && (
                 <button
                   type="button"
+                  onPointerDown={(e) => spawnTapRipple(e, 'light')}
                   onClick={() => {
                     playSound?.('reveal');
                     setAnswerRevealed(true);
@@ -1362,7 +1397,7 @@ export const GameStageView: React.FC<GameStageViewProps> = ({
                       });
                     }
                   }}
-                  className="px-4 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-white text-xs font-bold flex items-center gap-2 cursor-pointer"
+                  className="px-4 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-white text-xs font-bold flex items-center gap-2 cursor-pointer btn-tactile btn-ripple"
                 >
                   <Sparkles className="w-4 h-4 text-[#C9A24D]" />
                   <span>كشف الإجابة والمصدر</span>
@@ -1430,8 +1465,9 @@ export const GameStageView: React.FC<GameStageViewProps> = ({
               {isQuestionLocked ? (
                 <button
                   type="button"
+                  onPointerDown={(e) => spawnTapRipple(e, 'gold')}
                   onClick={onBackToBoard}
-                  className="px-6 py-3 bg-[#C9A24D] hover:bg-[#D9B768] text-[#0B192C] font-display font-extrabold text-sm rounded-xl flex items-center gap-2 cursor-pointer"
+                  className="px-6 py-3 bg-[#C9A24D] hover:bg-[#D9B768] hover:shadow-[0_0_25px_rgba(212,175,55,0.45)] text-[#0B192C] font-display font-extrabold text-sm rounded-xl flex items-center gap-2 cursor-pointer btn-tactile animate-gold-shimmer btn-ripple"
                 >
                   <ArrowRight className="w-4 h-4" />
                   <span>الانتقال إلى السؤال التالي على اللوحة</span>
@@ -1442,8 +1478,9 @@ export const GameStageView: React.FC<GameStageViewProps> = ({
                     <button
                       type="button"
                       disabled={isQuestionLocked}
+                      onPointerDown={(e) => spawnTapRipple(e, 'light')}
                       onClick={() => handleHostJudge('correct')}
-                      className="px-5 py-3 bg-[#0F766E] hover:bg-[#0D5F59] disabled:opacity-45 text-white font-bold text-sm rounded-xl flex items-center gap-2 cursor-pointer"
+                      className="px-5 py-3 bg-[#0F766E] hover:bg-[#0D5F59] hover:shadow-[0_0_18px_rgba(15,118,110,0.4)] disabled:opacity-45 text-white font-bold text-sm rounded-xl flex items-center gap-2 cursor-pointer btn-tactile btn-ripple"
                     >
                       <CheckCircle2 className="w-4 h-4" />
                       <span>إجابة صحيحة لـ {answeringTeam.name}</span>
@@ -1452,8 +1489,9 @@ export const GameStageView: React.FC<GameStageViewProps> = ({
                     <button
                       type="button"
                       disabled={isQuestionLocked}
+                      onPointerDown={(e) => spawnTapRipple(e, 'light')}
                       onClick={() => handleHostJudge('wrong')}
-                      className="px-5 py-3 bg-[#B91C1C] hover:bg-[#991B1B] disabled:opacity-45 text-white font-bold text-sm rounded-xl flex items-center gap-2 cursor-pointer"
+                      className="px-5 py-3 bg-[#B91C1C] hover:bg-[#991B1B] hover:shadow-[0_0_18px_rgba(185,28,28,0.4)] disabled:opacity-45 text-white font-bold text-sm rounded-xl flex items-center gap-2 cursor-pointer btn-tactile btn-ripple"
                     >
                       <XCircle className="w-4 h-4" />
                       <span>
@@ -1467,8 +1505,9 @@ export const GameStageView: React.FC<GameStageViewProps> = ({
                   <button
                     type="button"
                     disabled={isQuestionLocked}
+                    onPointerDown={(e) => spawnTapRipple(e, 'light')}
                     onClick={() => handleHostJudge('skip')}
-                    className="px-4 py-3 bg-white/10 hover:bg-white/15 disabled:opacity-45 text-slate-200 font-bold text-xs rounded-xl flex items-center gap-2 cursor-pointer"
+                    className="px-4 py-3 bg-white/10 hover:bg-white/15 disabled:opacity-45 text-slate-200 font-bold text-xs rounded-xl flex items-center gap-2 cursor-pointer btn-tactile btn-ripple"
                   >
                     <SkipForward className="w-4 h-4" />
                     <span>تخطي وإغلاق السؤال</span>
@@ -1513,19 +1552,28 @@ export const GameStageView: React.FC<GameStageViewProps> = ({
                 <button
                   type="button"
                   disabled={Boolean(boardTurnTeam.lifelines?.doublePointsUsed)}
+                  onPointerDown={(e) => {
+                    if (!boardTurnTeam.lifelines?.doublePointsUsed) {
+                      spawnTapRipple(e, 'gold');
+                    }
+                  }}
                   onClick={() => {
                     playSound?.('click');
                     onToggleArmDoublePoints();
                   }}
-                  className={`min-h-[44px] px-3.5 py-2 rounded-xl border font-extrabold text-xs inline-flex items-center gap-2 gpu-interactive ${
+                  className={`group min-h-[44px] px-3.5 py-2 rounded-xl border font-extrabold text-xs inline-flex items-center gap-2 btn-tactile btn-ripple ${
                     boardTurnTeam.lifelines?.doublePointsUsed
                       ? 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed line-through'
                       : isDoubleArmedForBoardTurn
-                        ? 'bg-[#C9A24D] border-[#F4D98E] text-[#0B192C] ring-2 ring-[#C9A24D]/60 cursor-pointer'
-                        : 'bg-[#0B192C] hover:bg-[#13253E] border-[#C9A24D]/60 text-[#F4D98E] cursor-pointer'
+                        ? 'bg-[#C9A24D] border-[#F4D98E] text-[#0B192C] ring-2 ring-[#C9A24D]/60 shadow-[0_0_24px_rgba(212,175,55,0.65)] hover:shadow-[0_0_32px_rgba(212,175,55,0.8)] animate-lifeline-glow-gold animate-gold-shimmer cursor-pointer'
+                        : 'bg-[#0B192C] hover:bg-[#13253E] hover:shadow-[0_0_22px_rgba(201,162,77,0.4)] border-[#C9A24D]/70 text-[#F4D98E] animate-lifeline-glow cursor-pointer'
                   }`}
                 >
-                  <Zap className="w-4 h-4 shrink-0" />
+                  <Zap
+                    className={`w-4 h-4 shrink-0 transition-transform duration-200 ${
+                      isDoubleArmedForBoardTurn ? 'scale-110' : 'group-hover:scale-110'
+                    }`}
+                  />
                   <span>
                     {boardTurnTeam.lifelines?.doublePointsUsed
                       ? `مضاعفة 2X (${boardTurnTeam.name}: مُستخدمة)`
@@ -1538,11 +1586,12 @@ export const GameStageView: React.FC<GameStageViewProps> = ({
 
               <button
                 type="button"
+                onPointerDown={(e) => spawnTapRipple(e, 'navy')}
                 onClick={() => {
                   playSound?.('click');
                   onReturnHome();
                 }}
-                className="min-h-[44px] px-3.5 py-2 bg-white border border-[#E6DFD1] hover:bg-[#F3EFE6] text-xs font-bold text-[#0B192C] rounded-xl cursor-pointer gpu-interactive"
+                className="min-h-[44px] px-3.5 py-2 bg-white border border-[#E6DFD1] hover:bg-[#F3EFE6] text-xs font-bold text-[#0B192C] rounded-xl cursor-pointer btn-tactile btn-ripple"
               >
                 حفظ والعودة
               </button>
@@ -1550,7 +1599,7 @@ export const GameStageView: React.FC<GameStageViewProps> = ({
           </div>
 
           {isDoubleArmedForBoardTurn && boardTurnTeam && (
-            <div className="p-3.5 rounded-2xl bg-[#0B192C] border-2 border-[#C9A24D] text-[#F4D98E] text-xs font-bold flex items-center justify-between gap-3 text-right shadow-md">
+            <div className="p-3.5 rounded-2xl bg-[#0B192C] border-2 border-[#C9A24D] text-[#F4D98E] text-xs font-bold flex items-center justify-between gap-3 text-right shadow-[0_0_20px_rgba(201,162,77,0.3)] animate-bounce-in">
               <div className="flex items-center gap-2">
                 <Zap className="w-4 h-4 text-[#C9A24D] shrink-0" />
                 <span>
@@ -1560,7 +1609,7 @@ export const GameStageView: React.FC<GameStageViewProps> = ({
               <button
                 type="button"
                 onClick={onToggleArmDoublePoints}
-                className="px-3 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-white text-[11px] font-bold cursor-pointer shrink-0"
+                className="px-3 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-white text-[11px] font-bold cursor-pointer btn-tactile shrink-0"
               >
                 إلغاء التفعيل
               </button>
@@ -1598,13 +1647,14 @@ export const GameStageView: React.FC<GameStageViewProps> = ({
               </div>
               <button
                 type="button"
+                onPointerDown={(e) => spawnTapRipple(e, 'gold')}
                 onClick={() => {
                   playSound?.('victory');
                   onFinishCompetition();
                 }}
-                className="px-6 py-3 bg-[#C9A24D] hover:bg-[#D9B768] text-[#0B192C] font-display font-extrabold text-sm rounded-xl flex items-center gap-2 cursor-pointer shrink-0"
+                className="group px-6 py-3 bg-[#C9A24D] hover:bg-[#D9B768] hover:shadow-[0_0_25px_rgba(212,175,55,0.45)] text-[#0B192C] font-display font-extrabold text-sm rounded-xl flex items-center gap-2 cursor-pointer shrink-0 btn-tactile animate-gold-shimmer btn-ripple"
               >
-                <Sparkles className="w-4 h-4" />
+                <Sparkles className="w-4 h-4 transition-transform duration-300 group-hover:rotate-12 group-hover:scale-110" />
                 <span>إعلان الفائز وعرض النتائج</span>
               </button>
             </div>
@@ -1702,13 +1752,13 @@ export const GameStageView: React.FC<GameStageViewProps> = ({
                         return (
                           <div
                             key={tier}
-                            className={`rounded-xl border overflow-hidden ${
+                            className={`rounded-xl border overflow-hidden transition-all duration-500 ${
                               bothClosed
                                 ? isTvBroadcastMode
                                   ? 'border-white/10 bg-white/5'
                                   : 'border-slate-200/80 bg-slate-100/60'
                                 : isDoubleArmedForBoardTurn
-                                  ? 'border-[#C9A24D] bg-white'
+                                  ? 'border-[#C9A24D] bg-white shadow-[0_0_14px_rgba(201,162,77,0.22)]'
                                   : isTvBroadcastMode
                                     ? 'border-[#C9A24D]/40 bg-[#13253E]'
                                     : 'border-[#E6DFD1] bg-white'
@@ -1716,7 +1766,7 @@ export const GameStageView: React.FC<GameStageViewProps> = ({
                           >
                             {/* Tier Split-Card Header */}
                             <div
-                              className={`px-2 py-1 flex items-center justify-between text-[10px] sm:text-[11px] font-extrabold border-b ${
+                              className={`px-2 py-1 flex items-center justify-between text-[10px] sm:text-[11px] font-extrabold border-b transition-colors duration-300 ${
                                 bothClosed
                                   ? isTvBroadcastMode
                                     ? 'bg-white/5 border-white/10 text-slate-500'
@@ -1731,7 +1781,7 @@ export const GameStageView: React.FC<GameStageViewProps> = ({
                               <span className="font-mono tabular-nums flex items-center gap-1">
                                 <span>{displayTierPts} نقطة</span>
                                 {isDoubleArmedForBoardTurn && !bothClosed && (
-                                  <span className="px-1 rounded bg-[#C9A24D] text-[#0B192C] text-[9px] font-extrabold">
+                                  <span className="px-1 rounded bg-[#C9A24D] text-[#0B192C] text-[9px] font-extrabold animate-bounce-in">
                                     2X
                                   </span>
                                 )}
@@ -1748,73 +1798,70 @@ export const GameStageView: React.FC<GameStageViewProps> = ({
                               {pairSlots.map((slot, halfIdx) => {
                                 const isAnswered = slot.status === 'answered';
                                 const isMissed = slot.status === 'missed';
-                                const isClosed = isAnswered || isMissed;
                                 const halfLabel = halfIdx === 0 ? 'سؤال 1' : 'سؤال 2';
 
-                                if (isAnswered) {
-                                  return (
-                                    <div
-                                      key={slot.slotKey}
-                                      className="py-2 px-1 text-center text-white flex flex-col items-center justify-center gap-0.5 select-none min-h-[50px]"
-                                      style={{
-                                        backgroundColor: slot.wonByTeamColor || '#0F766E',
-                                      }}
-                                    >
-                                      <CheckCircle2 className="w-3.5 h-3.5 shrink-0 opacity-95" />
-                                      <span className="text-[10px] font-extrabold truncate max-w-full px-0.5">
-                                        {slot.wonByTeamName || 'مُجابة'}
-                                      </span>
-                                    </div>
-                                  );
-                                }
-
-                                if (isMissed) {
-                                  return (
-                                    <div
-                                      key={slot.slotKey}
-                                      className={`py-2 px-1 text-center flex flex-col items-center justify-center gap-0.5 select-none min-h-[50px] ${
-                                        isTvBroadcastMode
-                                          ? 'bg-slate-900/80 text-slate-500'
-                                          : 'bg-slate-200/85 text-slate-500'
-                                      }`}
-                                    >
-                                      <XCircle className="w-3.5 h-3.5 shrink-0 opacity-70" />
-                                      <span className="text-[10px] font-bold">لم يُحل</span>
-                                    </div>
-                                  );
-                                }
-
                                 return (
-                                  <button
+                                  <div
                                     key={slot.slotKey}
-                                    type="button"
-                                    disabled={isClosed}
-                                    onClick={() => handleDebouncedSelectQuestion(slot.categoryId, slot.questionId)}
-                                    className={`group py-2 px-1 text-center gpu-interactive cursor-pointer flex flex-col items-center justify-center gap-0.5 min-h-[50px] ${
-                                      isTvBroadcastMode
-                                        ? 'bg-[#13253E] hover:bg-[#C9A24D] text-white hover:text-[#0B192C]'
-                                        : 'bg-white hover:bg-[#0B192C] text-[#0B192C] hover:text-white'
+                                    className={`min-h-[50px] flex transition-all duration-500 ${
+                                      isAnswered
+                                        ? 'text-white'
+                                        : isMissed
+                                          ? isTvBroadcastMode
+                                            ? 'bg-slate-900/80 text-slate-500'
+                                            : 'bg-slate-200/85 text-slate-500'
+                                          : ''
                                     }`}
+                                    style={
+                                      isAnswered
+                                        ? { backgroundColor: slot.wonByTeamColor || '#0F766E' }
+                                        : undefined
+                                    }
                                   >
-                                    <span
-                                      className={`font-mono font-extrabold fluid-card-points tabular-nums leading-none ${
-                                        isTvBroadcastMode
-                                          ? 'text-[#F4D98E] group-hover:text-[#0B192C]'
-                                          : 'group-hover:text-[#F4D98E]'
-                                      }`}
-                                    >
-                                      {displayTierPts}
-                                    </span>
-                                    <span
-                                      className={`text-[10px] font-bold ${
-                                        isTvBroadcastMode
-                                          ? 'text-slate-300 group-hover:text-[#0B192C]'
-                                          : 'text-slate-500 group-hover:text-slate-200'
-                                      }`}
-                                    >
-                                      {halfLabel}
-                                    </span>
-                                  </button>
+                                    {isAnswered ? (
+                                      <div className="w-full py-2 px-1 text-center flex flex-col items-center justify-center gap-0.5 select-none animate-scale-in">
+                                        <CheckCircle2 className="w-3.5 h-3.5 shrink-0 opacity-95" />
+                                        <span className="text-[10px] font-extrabold truncate max-w-full px-0.5">
+                                          {slot.wonByTeamName || 'مُجابة'}
+                                        </span>
+                                      </div>
+                                    ) : isMissed ? (
+                                      <div className="w-full py-2 px-1 text-center flex flex-col items-center justify-center gap-0.5 select-none animate-scale-in">
+                                        <XCircle className="w-3.5 h-3.5 shrink-0 opacity-70" />
+                                        <span className="text-[10px] font-bold">لم يُحل</span>
+                                      </div>
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        onPointerDown={(e) => spawnTapRipple(e, 'gold')}
+                                        onClick={() => handleDebouncedSelectQuestion(slot.categoryId, slot.questionId)}
+                                        className={`group w-full py-2 px-1 text-center btn-tactile btn-ripple cursor-pointer flex flex-col items-center justify-center gap-0.5 min-h-[50px] border border-transparent hover:border-[#C9A24D] hover:shadow-[0_0_16px_rgba(201,162,77,0.35)] ${
+                                          isTvBroadcastMode
+                                            ? 'bg-[#13253E] hover:bg-[#C9A24D] text-white hover:text-[#0B192C]'
+                                            : 'bg-white hover:bg-[#0B192C] text-[#0B192C] hover:text-white'
+                                        }`}
+                                      >
+                                        <span
+                                          className={`font-mono font-extrabold fluid-card-points tabular-nums leading-none transition-transform duration-150 group-hover:scale-105 ${
+                                            isTvBroadcastMode
+                                              ? 'text-[#F4D98E] group-hover:text-[#0B192C]'
+                                              : 'group-hover:text-[#F4D98E]'
+                                          }`}
+                                        >
+                                          {displayTierPts}
+                                        </span>
+                                        <span
+                                          className={`text-[10px] font-bold ${
+                                            isTvBroadcastMode
+                                              ? 'text-slate-300 group-hover:text-[#0B192C]'
+                                              : 'text-slate-500 group-hover:text-slate-200'
+                                          }`}
+                                        >
+                                          {halfLabel}
+                                        </span>
+                                      </button>
+                                    )}
+                                  </div>
                                 );
                               })}
                             </div>

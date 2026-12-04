@@ -25,10 +25,9 @@ import BiometricDeviceManager from '../BiometricDeviceManager';
 
 interface AdminSecurityTabProps {
   currentUser: AuthSessionUser;
-  playSound?: (type: 'correct' | 'wrong' | 'victory' | 'intro' | 'click') => void;
 }
 
-export const AdminSecurityTab: React.FC<AdminSecurityTabProps> = ({ currentUser, playSound }) => {
+export const AdminSecurityTab: React.FC<AdminSecurityTabProps> = ({ currentUser }) => {
   const isSuperAdmin =
     currentUser.role === 'super_admin' || currentUser.username === SUPER_ADMIN_USERNAME;
 
@@ -79,7 +78,6 @@ export const AdminSecurityTab: React.FC<AdminSecurityTabProps> = ({ currentUser,
       });
 
       if (res.success && res.user) {
-        playSound?.('correct');
         setNewFullName('');
         setNewUsername('');
         setNewPassword('');
@@ -89,7 +87,6 @@ export const AdminSecurityTab: React.FC<AdminSecurityTabProps> = ({ currentUser,
           text: `تم إنشاء حساب «${res.user.fullName}» (@${res.user.username}) بصلاحية ${ROLE_LABELS[res.user.role]} بنجاح.`,
         });
       } else {
-        playSound?.('wrong');
         setStatusBanner({ type: 'error', text: res.error || 'تعذر إنشاء المستخدم.' });
       }
     } finally {
@@ -109,7 +106,6 @@ export const AdminSecurityTab: React.FC<AdminSecurityTabProps> = ({ currentUser,
         currentUser.username
       );
       if (res.success) {
-        playSound?.('correct');
         setStatusBanner({
           type: 'success',
           text: `تم تحديث كلمة المرور للحساب (@${passwordTarget.username}) بنجاح.`,
@@ -117,7 +113,6 @@ export const AdminSecurityTab: React.FC<AdminSecurityTabProps> = ({ currentUser,
         setPasswordTarget(null);
         setUpdatedPassword('');
       } else {
-        playSound?.('wrong');
         setStatusBanner({ type: 'error', text: res.error || 'تعذر تحديث كلمة المرور.' });
       }
     } finally {
@@ -134,7 +129,6 @@ export const AdminSecurityTab: React.FC<AdminSecurityTabProps> = ({ currentUser,
       currentUser.username
     );
     if (res.success) {
-      playSound?.('click');
       setStatusBanner({
         type: 'success',
         text: target.isActive
@@ -142,7 +136,6 @@ export const AdminSecurityTab: React.FC<AdminSecurityTabProps> = ({ currentUser,
           : `تم إعادة تفعيل حساب (@${target.username}).`,
       });
     } else {
-      playSound?.('wrong');
       setStatusBanner({ type: 'error', text: res.error || 'تعذر تعديل حالة الحساب.' });
     }
   };
@@ -151,13 +144,11 @@ export const AdminSecurityTab: React.FC<AdminSecurityTabProps> = ({ currentUser,
     if (!isSuperAdmin || target.isProtected || target.username === SUPER_ADMIN_USERNAME) return;
     const res = await authService.updateUser(target.id, { role }, currentUser.username);
     if (res.success) {
-      playSound?.('click');
       setStatusBanner({
         type: 'success',
         text: `تم تحديث صلاحية (@${target.username}) إلى «${ROLE_LABELS[role]}».`,
       });
     } else {
-      playSound?.('wrong');
       setStatusBanner({ type: 'error', text: res.error || 'تعذر تعديل الصلاحية.' });
     }
   };
@@ -166,7 +157,6 @@ export const AdminSecurityTab: React.FC<AdminSecurityTabProps> = ({ currentUser,
     if (!isSuperAdmin) return;
     setStatusBanner(null);
     await biometricService.resetUserBiometrics(target.id, currentUser.username);
-    playSound?.('click');
     setStatusBanner({
       type: 'success',
       text: `تمت إعادة ضبط وإلغاء جميع البصمات المرتبطة بحساب (@${target.username}).`,
@@ -179,13 +169,11 @@ export const AdminSecurityTab: React.FC<AdminSecurityTabProps> = ({ currentUser,
     await biometricService.resetUserBiometrics(confirmDeleteUser.id, currentUser.username);
     const res = await authService.deleteUser(confirmDeleteUser.id, currentUser.username);
     if (res.success) {
-      playSound?.('click');
       setStatusBanner({
         type: 'success',
         text: `تم حذف المستخدم (@${confirmDeleteUser.username}) نهائياً.`,
       });
     } else {
-      playSound?.('wrong');
       setStatusBanner({ type: 'error', text: res.error || 'تعذر حذف المستخدم.' });
     }
     setConfirmDeleteUser(null);
@@ -274,7 +262,7 @@ export const AdminSecurityTab: React.FC<AdminSecurityTabProps> = ({ currentUser,
       </div>
 
       {/* Self-Service WebAuthn Biometric Manager (Available for every signed-in staff user) */}
-      <BiometricDeviceManager currentUser={currentUser} playSound={playSound} />
+      <BiometricDeviceManager currentUser={currentUser} />
 
       {/* Super Admin Only: Users & Permissions Management */}
       {isSuperAdmin && (

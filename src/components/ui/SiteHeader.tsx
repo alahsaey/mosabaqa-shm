@@ -14,6 +14,7 @@ import {
   Loader2,
 } from 'lucide-react';
 import { BRAND_ASSETS } from '../../lib/assets';
+import { spawnTapRipple } from '../../lib/ripple';
 import { isValidCustomLogoUrl } from '../../services/pwaBrandingService';
 import { PWAInstallButton } from './PWAInstallButton';
 
@@ -76,7 +77,7 @@ export const SiteHeader: React.FC<SiteHeaderProps> = ({
         <button
           type="button"
           onClick={onGoHome}
-          className="flex items-center gap-2 sm:gap-3 text-right hover:opacity-90 gpu-interactive cursor-pointer min-w-0 shrink"
+          className="flex items-center gap-2 sm:gap-3 text-right hover:opacity-90 btn-tactile active:scale-90 cursor-pointer min-w-0 shrink"
         >
           <img
             src={resolvedLogo}
@@ -127,7 +128,7 @@ export const SiteHeader: React.FC<SiteHeaderProps> = ({
             onClick={onGoHome}
             title="الرئيسية"
             aria-label="الرئيسية"
-            className="hidden min-[400px]:inline-flex items-center justify-center w-10 h-10 rounded-lg text-[#FAF7F2]/80 hover:text-[#FAF7F2] hover:bg-white/10 gpu-interactive cursor-pointer"
+            className="hidden min-[400px]:inline-flex items-center justify-center w-10 h-10 rounded-lg text-[#FAF7F2]/80 hover:text-[#FAF7F2] hover:bg-white/10 btn-tactile active:scale-90 cursor-pointer"
           >
             <Home className="w-4 h-4" />
           </button>
@@ -136,7 +137,7 @@ export const SiteHeader: React.FC<SiteHeaderProps> = ({
             type="button"
             onClick={onOpenRecent}
             title="سجل المسابقات"
-            className="hidden md:inline-flex items-center gap-1.5 px-2.5 h-10 rounded-lg text-xs font-semibold text-[#FAF7F2]/85 hover:text-[#FAF7F2] hover:bg-white/10 gpu-interactive whitespace-nowrap cursor-pointer"
+            className="hidden md:inline-flex items-center gap-1.5 px-2.5 h-10 rounded-lg text-xs font-semibold text-[#FAF7F2]/85 hover:text-[#FAF7F2] hover:bg-white/10 btn-tactile active:scale-90 whitespace-nowrap cursor-pointer"
           >
             <History className="w-4 h-4 text-[#C9A24D]" />
             <span>السجل</span>
@@ -146,7 +147,7 @@ export const SiteHeader: React.FC<SiteHeaderProps> = ({
             type="button"
             onClick={onOpenStats}
             title="الإحصائيات"
-            className="hidden md:inline-flex items-center gap-1.5 px-2.5 h-10 rounded-lg text-xs font-semibold text-[#FAF7F2]/85 hover:text-[#FAF7F2] hover:bg-white/10 gpu-interactive whitespace-nowrap cursor-pointer"
+            className="hidden md:inline-flex items-center gap-1.5 px-2.5 h-10 rounded-lg text-xs font-semibold text-[#FAF7F2]/85 hover:text-[#FAF7F2] hover:bg-white/10 btn-tactile active:scale-90 whitespace-nowrap cursor-pointer"
           >
             <BarChart3 className="w-4 h-4 text-[#C9A24D]" />
             <span>الإحصائيات</span>
@@ -157,7 +158,7 @@ export const SiteHeader: React.FC<SiteHeaderProps> = ({
             onClick={onToggleSounds}
             title={enableSounds ? 'كتم الصوت' : 'تفعيل الصوت'}
             aria-label={enableSounds ? 'كتم الصوت' : 'تفعيل الصوت'}
-            className="inline-flex items-center justify-center w-10 h-10 rounded-lg text-[#FAF7F2]/80 hover:text-[#FAF7F2] hover:bg-white/10 gpu-interactive cursor-pointer"
+            className="inline-flex items-center justify-center w-10 h-10 rounded-lg text-[#FAF7F2]/80 hover:text-[#FAF7F2] hover:bg-white/10 btn-tactile active:scale-90 cursor-pointer"
           >
             {enableSounds ? (
               <Volume2 className="w-4 h-4 text-[#C9A24D]" />
@@ -169,13 +170,14 @@ export const SiteHeader: React.FC<SiteHeaderProps> = ({
           {/* TV Broadcast Mode / Fullscreen Toggle (Visible on Mobile + Tablet + Desktop for 65"+ Casting) */}
           <button
             type="button"
+            onPointerDown={(e) => spawnTapRipple(e, tvActive ? 'gold' : 'light')}
             onClick={handleTvToggle}
             title={tvActive ? 'إنهاء وضع العرض التلفزيوني' : 'وضع العرض التلفزيوني / ملء الشاشة (+25% خط)'}
             aria-label="وضع العرض التلفزيوني وملء الشاشة"
             aria-pressed={tvActive}
-            className={`inline-flex items-center justify-center gap-1.5 h-10 px-2.5 rounded-lg text-xs font-bold border gpu-interactive whitespace-nowrap cursor-pointer ${
+            className={`inline-flex items-center justify-center gap-1.5 h-10 px-2.5 rounded-lg text-xs font-bold border btn-tactile btn-ripple active:scale-90 whitespace-nowrap cursor-pointer ${
               tvActive
-                ? 'bg-[#C9A24D] border-[#F4D98E] text-[#0B192C]'
+                ? 'bg-[#C9A24D] border-[#F4D98E] text-[#0B192C] hover:shadow-[0_0_18px_rgba(212,175,55,0.45)]'
                 : 'bg-white/10 border-[#C9A24D]/40 text-[#F4D98E] hover:bg-white/20'
             }`}
           >
@@ -188,9 +190,9 @@ export const SiteHeader: React.FC<SiteHeaderProps> = ({
             onClick={onOpenSettings}
             title="خيارات المسابقة"
             aria-label="خيارات المسابقة"
-            className="inline-flex items-center justify-center w-10 h-10 rounded-lg text-[#FAF7F2]/80 hover:text-[#FAF7F2] hover:bg-white/10 gpu-interactive cursor-pointer"
+            className="group inline-flex items-center justify-center w-10 h-10 rounded-lg text-[#FAF7F2]/80 hover:text-[#FAF7F2] hover:bg-white/10 btn-tactile active:scale-90 cursor-pointer"
           >
-            <Settings className="w-4 h-4" />
+            <Settings className="w-4 h-4 transition-transform duration-300 group-hover:rotate-45" />
           </button>
 
           <div className="hidden sm:block">
@@ -199,8 +201,9 @@ export const SiteHeader: React.FC<SiteHeaderProps> = ({
 
           <button
             type="button"
+            onPointerDown={(e) => spawnTapRipple(e, 'gold')}
             onClick={onOpenAdmin}
-            className="inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3 h-10 rounded-lg text-xs font-bold bg-[#C9A24D] hover:bg-[#D9B768] text-[#0B192C] gpu-interactive whitespace-nowrap shrink-0 cursor-pointer"
+            className="inline-flex items-center justify-center gap-1.5 px-2.5 sm:px-3 h-10 rounded-lg text-xs font-bold bg-[#C9A24D] hover:bg-[#D9B768] hover:shadow-[0_0_18px_rgba(212,175,55,0.45)] text-[#0B192C] btn-tactile btn-ripple active:scale-90 whitespace-nowrap shrink-0 cursor-pointer"
           >
             <ShieldCheck className="w-4 h-4 shrink-0" />
             <span className="hidden min-[360px]:inline">{isAdmin ? 'الإدارة' : 'المشرف'}</span>

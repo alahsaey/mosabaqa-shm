@@ -56,7 +56,6 @@ interface AdminDashboardProps {
   currentUser: AuthSessionUser;
   onBackToApp: () => void;
   onLogout: () => void;
-  playSound?: (type: 'correct' | 'wrong' | 'victory' | 'intro' | 'click') => void;
 }
 
 const NAV_ITEMS: {
@@ -91,7 +90,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   currentUser,
   onBackToApp,
   onLogout,
-  playSound,
 }) => {
   const [activeTab, setActiveTab] = useState<AdminTabKey>('overview');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -189,7 +187,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 key={item.id}
                 type="button"
                 onClick={() => {
-                  playSound?.('click');
                   setActiveTab(item.id);
                   setMobileMenuOpen(false);
                 }}
@@ -273,7 +270,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  playSound?.('click');
                   setActiveTab('security');
                 }}
                 className="hidden md:inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#FAF7F2] hover:bg-[#F3EFE6] border border-[#C9A24D]/50 text-[#0B192C] text-xs font-bold cursor-pointer"
@@ -388,7 +384,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           )}
 
           {activeTab === 'security' && (
-            <AdminSecurityTab currentUser={currentUser} playSound={playSound} />
+            <AdminSecurityTab currentUser={currentUser} />
           )}
         </main>
       </div>

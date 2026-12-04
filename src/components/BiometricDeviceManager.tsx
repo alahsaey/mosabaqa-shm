@@ -15,13 +15,11 @@ import { AdminPasskeyRecord, AuthSessionUser } from '../types';
 
 interface BiometricDeviceManagerProps {
   currentUser: AuthSessionUser;
-  playSound?: (type: 'correct' | 'wrong' | 'victory' | 'intro' | 'click') => void;
   onEnrollmentChange?: (hasPasskeys: boolean) => void;
 }
 
 export const BiometricDeviceManager: React.FC<BiometricDeviceManagerProps> = ({
   currentUser,
-  playSound,
   onEnrollmentChange,
 }) => {
   const [passkeys, setPasskeys] = useState<AdminPasskeyRecord[]>([]);
@@ -50,7 +48,6 @@ export const BiometricDeviceManager: React.FC<BiometricDeviceManagerProps> = ({
   const handleEnroll = async () => {
     setIsProcessing(true);
     setStatusMessage(null);
-    playSound?.('click');
 
     const res = await biometricService.enrollDeviceForUser(
       currentUser,
@@ -59,14 +56,12 @@ export const BiometricDeviceManager: React.FC<BiometricDeviceManagerProps> = ({
     setIsProcessing(false);
 
     if (res.success) {
-      playSound?.('victory');
       setDeviceLabel('');
       setStatusMessage({
         type: 'success',
         text: `تم تفعيل الدخول بالبصمة لحساب (@${currentUser.username}) على هذا الجهاز بنجاح.`,
       });
     } else {
-      playSound?.('wrong');
       setStatusMessage({
         type: 'error',
         text: res.error || 'تعذر تفعيل بصمة الجهاز.',
@@ -77,19 +72,16 @@ export const BiometricDeviceManager: React.FC<BiometricDeviceManagerProps> = ({
   const handleTest = async () => {
     setIsProcessing(true);
     setStatusMessage(null);
-    playSound?.('click');
 
     const res = await biometricService.verifyBiometricLogin(currentUser.username);
     setIsProcessing(false);
 
     if (res.success) {
-      playSound?.('correct');
       setStatusMessage({
         type: 'success',
         text: 'نجح اختبار المطابقة بالبصمة بنجاح! يمكنك استخدام «الدخول بالبصمة 👆» من شاشة الدخول.',
       });
     } else {
-      playSound?.('wrong');
       setStatusMessage({
         type: 'error',
         text: res.error || 'فشل اختبار البصمة.',
@@ -100,7 +92,6 @@ export const BiometricDeviceManager: React.FC<BiometricDeviceManagerProps> = ({
   const handleRemove = async (pk: AdminPasskeyRecord) => {
     setIsProcessing(true);
     setStatusMessage(null);
-    playSound?.('click');
     try {
       await biometricService.revokePasskey(pk.credentialId, currentUser.username);
       setStatusMessage({

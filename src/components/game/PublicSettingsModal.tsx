@@ -22,6 +22,7 @@ import {
   SoundVolumes,
 } from '../../services/soundService';
 import { PWAInstallButton } from '../ui/PWAInstallButton';
+import { spawnTapRipple } from '../../lib/ripple';
 
 interface PublicSettingsModalProps {
   isOpen: boolean;
@@ -101,7 +102,7 @@ export const PublicSettingsModal: React.FC<PublicSettingsModalProps> = ({
             type="button"
             onClick={onClose}
             aria-label="إغلاق"
-            className="w-10 h-10 rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center cursor-pointer shrink-0 gpu-interactive"
+            className="w-10 h-10 rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center cursor-pointer shrink-0 btn-tactile active:scale-90"
           >
             <X className="w-4 h-4" />
           </button>
@@ -261,8 +262,9 @@ export const PublicSettingsModal: React.FC<PublicSettingsModalProps> = ({
             </div>
             <button
               type="button"
+              onPointerDown={(e) => spawnTapRipple(e, isTvBroadcastMode || isFullscreen ? 'gold' : 'light')}
               onClick={onToggleTvBroadcastMode || onToggleFullscreen}
-              className={`px-3.5 py-2 min-h-[40px] rounded-xl text-xs font-bold cursor-pointer shrink-0 gpu-interactive ${
+              className={`px-3.5 py-2 min-h-[40px] rounded-xl text-xs font-bold cursor-pointer shrink-0 btn-tactile btn-ripple ${
                 isTvBroadcastMode || isFullscreen
                   ? 'bg-[#C9A24D] text-[#0B192C]'
                   : 'bg-[#0B192C] text-[#D9B768] hover:bg-[#13253E]'
@@ -277,11 +279,12 @@ export const PublicSettingsModal: React.FC<PublicSettingsModalProps> = ({
               {onOpenRecent && (
                 <button
                   type="button"
+                  onPointerDown={(e) => spawnTapRipple(e, 'navy')}
                   onClick={() => {
                     onClose();
                     onOpenRecent();
                   }}
-                  className="py-2.5 px-3 rounded-xl bg-[#FAF7F2] hover:bg-[#F3EFE6] border border-[#E6DFD1] text-[#0B192C] text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                  className="py-2.5 px-3 rounded-xl bg-[#FAF7F2] hover:bg-[#F3EFE6] border border-[#E6DFD1] text-[#0B192C] text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer btn-tactile btn-ripple"
                 >
                   <History className="w-4 h-4 text-[#9B7729]" />
                   <span>سجل المسابقات</span>
@@ -290,11 +293,12 @@ export const PublicSettingsModal: React.FC<PublicSettingsModalProps> = ({
               {onOpenStats && (
                 <button
                   type="button"
+                  onPointerDown={(e) => spawnTapRipple(e, 'navy')}
                   onClick={() => {
                     onClose();
                     onOpenStats();
                   }}
-                  className="py-2.5 px-3 rounded-xl bg-[#FAF7F2] hover:bg-[#F3EFE6] border border-[#E6DFD1] text-[#0B192C] text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                  className="py-2.5 px-3 rounded-xl bg-[#FAF7F2] hover:bg-[#F3EFE6] border border-[#E6DFD1] text-[#0B192C] text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer btn-tactile btn-ripple"
                 >
                   <BarChart3 className="w-4 h-4 text-[#9B7729]" />
                   <span>الإحصائيات</span>
@@ -306,11 +310,12 @@ export const PublicSettingsModal: React.FC<PublicSettingsModalProps> = ({
           {hasSavedSession && (
             <button
               type="button"
+              onPointerDown={(e) => spawnTapRipple(e, 'navy')}
               onClick={() => {
                 onResetSavedSession();
                 onClose();
               }}
-              className="w-full py-3 px-4 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-800 text-xs font-bold flex items-center justify-center gap-2 cursor-pointer"
+              className="w-full py-3 px-4 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-800 text-xs font-bold flex items-center justify-center gap-2 cursor-pointer btn-tactile btn-ripple"
             >
               <RotateCcw className="w-4 h-4" />
               <span>مسح الجلسة المحفوظة محلياً والبدء من جديد</span>
@@ -325,11 +330,12 @@ export const PublicSettingsModal: React.FC<PublicSettingsModalProps> = ({
 
           <button
             type="button"
+            onPointerDown={(e) => spawnTapRipple(e, 'gold')}
             onClick={() => {
               onClose();
               onOpenAdmin();
             }}
-            className="w-full py-3 px-4 rounded-xl bg-[#0B192C] hover:bg-[#13253E] text-[#D9B768] text-xs font-bold flex items-center justify-center gap-2 cursor-pointer"
+            className="w-full py-3 px-4 rounded-xl bg-[#0B192C] hover:bg-[#13253E] hover:shadow-[0_0_18px_rgba(201,162,77,0.3)] text-[#D9B768] text-xs font-bold flex items-center justify-center gap-2 cursor-pointer btn-tactile btn-ripple"
           >
             <ShieldCheck className="w-4 h-4" />
             <span>دخول لوحة تحكم الإدارة والمصادر</span>

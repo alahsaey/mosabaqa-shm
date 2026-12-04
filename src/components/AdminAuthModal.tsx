@@ -22,14 +22,12 @@ interface AdminAuthModalProps {
   isOpen: boolean;
   onClose: () => void;
   onSuccess: (user: AuthSessionUser) => void;
-  playSound?: (type: 'correct' | 'wrong' | 'victory' | 'intro' | 'click') => void;
 }
 
 export const AdminAuthModal: React.FC<AdminAuthModalProps> = ({
   isOpen,
   onClose,
   onSuccess,
-  playSound,
 }) => {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -73,7 +71,6 @@ export const AdminAuthModal: React.FC<AdminAuthModalProps> = ({
     const cleanUser = username.trim();
     if (!cleanUser || !password) {
       setLoginError('يرجى إدخال اسم المستخدم وكلمة المرور.');
-      playSound?.('wrong');
       return;
     }
 
@@ -82,15 +79,12 @@ export const AdminAuthModal: React.FC<AdminAuthModalProps> = ({
     try {
       const result = await authService.loginWithPassword(cleanUser, password);
       if (result.success && result.user) {
-        playSound?.('correct');
         setPassword('');
         onSuccess(result.user);
       } else {
-        playSound?.('wrong');
         setLoginError(result.error || 'اسم المستخدم أو كلمة المرور غير صحيحة.');
       }
     } catch {
-      playSound?.('wrong');
       setLoginError('تعذر إتمام تسجيل الدخول حالياً. يرجى المحاولة مجدداً.');
     } finally {
       setIsLoggingIn(false);
@@ -101,22 +95,18 @@ export const AdminAuthModal: React.FC<AdminAuthModalProps> = ({
     if (isScanningBiometric || isLoggingIn) return;
     setIsScanningBiometric(true);
     setLoginError(null);
-    playSound?.('click');
 
     try {
       const result = await biometricService.verifyBiometricLogin(username.trim() || undefined);
       if (result.success && result.user) {
         setBiometricSuccessName(`${result.user.fullName} (${ROLE_LABELS[result.user.role]})`);
-        playSound?.('victory');
         window.setTimeout(() => {
           onSuccess(result.user!);
         }, 450);
       } else {
-        playSound?.('wrong');
         setLoginError(result.error || 'تعذر التحقق من البصمة. يمكنك الدخول باسم المستخدم وكلمة المرور.');
       }
     } catch {
-      playSound?.('wrong');
       setLoginError('تعذر إكمال التحقق بالبصمة على هذا الجهاز.');
     } finally {
       setIsScanningBiometric(false);
@@ -138,10 +128,7 @@ export const AdminAuthModal: React.FC<AdminAuthModalProps> = ({
         <div className="p-4 sm:p-6 bg-[#0B192C] text-[#FAF7F2] relative border-b border-[#C9A24D]/30 shrink-0">
           <button
             type="button"
-            onClick={() => {
-              playSound?.('click');
-              onClose();
-            }}
+            onClick={onClose}
             className="absolute top-3.5 left-3.5 sm:top-5 sm:left-5 w-10 h-10 rounded-xl bg-white/10 hover:bg-white/20 text-white flex items-center justify-center gpu-interactive cursor-pointer"
             title="إغلاق"
             aria-label="إغلاق نافذة تسجيل الدخول"

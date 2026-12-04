@@ -272,9 +272,26 @@ export default function App() {
     [appSettings]
   );
 
+  // Strict Game-Scope Audio Guard: sounds are permitted ONLY during active competition stages
+  // (Draft Selection, Active Question Board/Stage, and Final Results Podium) and never in Admin/Login/Settings/Navigation.
+  const isGameplayActive =
+    viewMode === 'game' &&
+    !showAuthModal &&
+    !showPublicSettings &&
+    (session.status === 'selection' ||
+      session.status === 'question' ||
+      session.status === 'result');
+
+  useEffect(() => {
+    soundService.setGameplayActive(isGameplayActive);
+    return () => {
+      soundService.setGameplayActive(false);
+    };
+  }, [isGameplayActive]);
+
   const playSound = useCallback(
     (type: SoundEffectType) => {
-      if (!enableSounds) return;
+      if (!enableSounds || !isGameplayActive) return;
       const category = getSoundCategory(type);
       const categoryVol = soundVolumes[category] ?? DEFAULT_SOUND_VOLUMES[category];
       if (categoryVol <= 0.001) return;
@@ -284,7 +301,7 @@ export default function App() {
         volume: categoryVol,
       });
     },
-    [enableSounds, soundVolumes, getCustomSoundUrl]
+    [enableSounds, isGameplayActive, soundVolumes, getCustomSoundUrl]
   );
 
   const handlePreviewSound = useCallback(
@@ -295,6 +312,7 @@ export default function App() {
         enabled: true,
         customUrl: getCustomSoundUrl(type),
         volume: vol,
+        manualTest: true,
       });
     },
     [soundVolumes, getCustomSoundUrl]
@@ -605,7 +623,6 @@ export default function App() {
   };
 
   const toggleTvBroadcastMode = () => {
-    playSound('click');
     setIsTvBroadcastMode((prev) => {
       const next = !prev;
       if (next) {
@@ -699,7 +716,6 @@ export default function App() {
 
   // Game Flow Handlers
   const handleStartNewGame = () => {
-    playSound('intro');
     questionHistoryService.hydrateConsumedHistory().catch(() => {});
     const nowMs = Date.now();
     const freshTeams = createInitialTeams(competitionConfig.teamCount);
@@ -1722,7 +1738,6 @@ export default function App() {
           currentUser={authUser}
           onBackToApp={() => setViewMode('game')}
           onLogout={handleAdminLogout}
-          playSound={playSound}
         />
       </Suspense>
     );
@@ -1735,7 +1750,6 @@ export default function App() {
           onBack={() => setViewMode('game')}
           isAdmin={isAdmin}
           currentUserId={authUser?.id}
-          playSound={playSound}
         />
       </Suspense>
     );
@@ -1748,7 +1762,6 @@ export default function App() {
           onBack={() => setViewMode('game')}
           isAdmin={isAdmin}
           currentUserId={authUser?.id}
-          playSound={playSound}
         />
       </Suspense>
     );
@@ -1803,23 +1816,18 @@ export default function App() {
         isTvBroadcastMode={isTvBroadcastMode}
         onToggleTvBroadcastMode={toggleTvBroadcastMode}
         onGoHome={() => {
-          playSound('click');
           handleNavigateHomePreservingSession();
         }}
         onOpenStats={() => {
-          playSound('click');
           setViewMode('stats');
         }}
         onOpenRecent={() => {
-          playSound('click');
           setViewMode('recent');
         }}
         onOpenSettings={() => {
-          playSound('click');
           setShowPublicSettings(true);
         }}
         onOpenAdmin={() => {
-          playSound('click');
           if (isAdmin) {
             setViewMode('admin');
           } else {
@@ -1854,7 +1862,6 @@ export default function App() {
             scoringSettings={scoringSettings}
             onStartNewGame={handleStartNewGame}
             onResumeGame={() => {
-              playSound('click');
               setSession((prev) => {
                 const allLocked =
                   prev.teams.length > 0 &&
@@ -1873,11 +1880,9 @@ export default function App() {
               });
             }}
             onOpenSettings={() => {
-              playSound('click');
               setShowPublicSettings(true);
             }}
             onOpenAdmin={() => {
-              playSound('click');
               if (isAdmin) {
                 setViewMode('admin');
               } else {
@@ -1895,7 +1900,6 @@ export default function App() {
             onUpdateTeams={(teams) => setSession((prev) => ({ ...prev, teams }))}
             onBack={() => setSession((prev) => ({ ...prev, status: 'welcome' }))}
             onProceedToSelection={handleProceedToSelection}
-            playSound={playSound}
           />
         )}
 
@@ -2019,11 +2023,9 @@ export default function App() {
           else setShowAuthModal(true);
         }}
         onOpenRecent={() => {
-          playSound('click');
           setViewMode('recent');
         }}
         onOpenStats={() => {
-          playSound('click');
           setViewMode('stats');
         }}
         timerDuration={competitionConfig.timerDuration}
@@ -2035,7 +2037,6 @@ export default function App() {
         isOpen={showAuthModal}
         onClose={() => setShowAuthModal(false)}
         onSuccess={handleAdminAuthSuccess}
-        playSound={playSound}
       />
     </div>
   );

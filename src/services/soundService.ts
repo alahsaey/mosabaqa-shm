@@ -126,6 +126,23 @@ export function saveLocalSoundVolumes(volumes: SoundVolumes): void {
 class SoundService {
   private ctx: AudioContext | null = null;
   private activeAudios: Set<HTMLAudioElement> = new Set();
+  private gameplayActive = false;
+
+  /**
+   * Central Strict Game-Scope Audio Guard:
+   * Audio is permitted strictly when an active competition stage is mounted
+   * (draft selection, active question stage, or final results podium).
+   */
+  setGameplayActive(active: boolean) {
+    this.gameplayActive = active;
+    if (!active) {
+      this.stopAll();
+    }
+  }
+
+  isGameplayActive(): boolean {
+    return this.gameplayActive;
+  }
 
   private getAudioContext(): AudioContext | null {
     if (typeof window === 'undefined') return null;
@@ -185,9 +202,13 @@ class SoundService {
       enabled?: boolean;
       customUrl?: string;
       volume?: number;
+      /** Explicit manual override reserved solely for user-triggered "Test Sound" buttons. */
+      manualTest?: boolean;
     }
   ) {
     if (options?.enabled === false) return;
+    if (!this.gameplayActive && !options?.manualTest) return;
+
     const vol = Math.max(0, Math.min(1, options?.volume ?? 0.6));
     if (vol <= 0.001) return;
 

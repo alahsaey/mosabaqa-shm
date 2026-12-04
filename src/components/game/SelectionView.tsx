@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { Category, CompetitionConfig, Team } from '../../types';
 import { getBespokeCategoryImage, resolveCategoryImage } from '../../lib/assets';
+import { spawnTapRipple } from '../../lib/ripple';
 import { BrandIcon } from '../ui/BrandIcon';
 import { DIFFICULTY_LABELS } from '../../constants';
 import {
@@ -309,11 +310,12 @@ export const SelectionView: React.FC<SelectionViewProps> = ({
         <div className="flex items-center gap-2 flex-wrap">
           <button
             type="button"
+            onPointerDown={(e) => spawnTapRipple(e, 'gold')}
             onClick={handleSmartAutoDraft}
             disabled={starting || activeCategories.length === 0}
-            className="min-h-[44px] px-4 py-2.5 bg-[#0B192C] hover:bg-[#13253E] text-[#D9B768] font-bold text-xs rounded-xl flex items-center gap-2 cursor-pointer shadow-sm gpu-interactive"
+            className="group min-h-[44px] px-4 py-2.5 bg-[#0B192C] hover:bg-[#13253E] hover:shadow-[0_0_18px_rgba(201,162,77,0.3)] text-[#D9B768] font-bold text-xs rounded-xl flex items-center gap-2 cursor-pointer shadow-sm btn-tactile btn-ripple"
           >
-            <Shuffle className="w-4 h-4" />
+            <Shuffle className="w-4 h-4 transition-transform duration-300 group-hover:rotate-12" />
             <span>درافت تلقائي ({totalRequiredCategories} أقسام)</span>
           </button>
 
@@ -321,18 +323,20 @@ export const SelectionView: React.FC<SelectionViewProps> = ({
             <>
               <button
                 type="button"
+                onPointerDown={(e) => spawnTapRipple(e, 'navy')}
                 onClick={handleUndoLastPick}
                 disabled={starting}
-                className="px-3.5 py-2.5 bg-white border border-[#E6DFD1] hover:bg-[#F3EFE6] text-[#0B192C] font-bold text-xs rounded-xl flex items-center gap-1.5 cursor-pointer"
+                className="px-3.5 py-2.5 bg-white border border-[#E6DFD1] hover:bg-[#F3EFE6] text-[#0B192C] font-bold text-xs rounded-xl flex items-center gap-1.5 cursor-pointer btn-tactile btn-ripple"
               >
                 <Undo2 className="w-4 h-4 text-[#9B7729]" />
                 <span>تراجع</span>
               </button>
               <button
                 type="button"
+                onPointerDown={(e) => spawnTapRipple(e, 'navy')}
                 onClick={handleResetDraft}
                 disabled={starting}
-                className="px-3.5 py-2.5 bg-white border border-[#E6DFD1] hover:bg-rose-50 hover:border-rose-200 text-slate-600 hover:text-rose-700 font-bold text-xs rounded-xl flex items-center gap-1.5 cursor-pointer"
+                className="px-3.5 py-2.5 bg-white border border-[#E6DFD1] hover:bg-rose-50 hover:border-rose-200 text-slate-600 hover:text-rose-700 font-bold text-xs rounded-xl flex items-center gap-1.5 cursor-pointer btn-tactile btn-ripple"
               >
                 <RotateCcw className="w-3.5 h-3.5" />
                 <span>إعادة</span>
@@ -342,11 +346,12 @@ export const SelectionView: React.FC<SelectionViewProps> = ({
 
           <button
             type="button"
+            onPointerDown={(e) => spawnTapRipple(e, 'navy')}
             onClick={() => {
               playSound?.('click');
               onBackToSetup();
             }}
-            className="px-4 py-2.5 bg-white border border-[#E6DFD1] hover:bg-[#F3EFE6] text-[#0B192C] font-bold text-xs rounded-xl flex items-center gap-2 cursor-pointer"
+            className="px-4 py-2.5 bg-white border border-[#E6DFD1] hover:bg-[#F3EFE6] text-[#0B192C] font-bold text-xs rounded-xl flex items-center gap-2 cursor-pointer btn-tactile btn-ripple"
           >
             <ArrowRight className="w-4 h-4" />
             <span>تعديل الفرق</span>
@@ -521,7 +526,7 @@ export const SelectionView: React.FC<SelectionViewProps> = ({
                 playSound?.('click');
                 setSelectedGroup(grp);
               }}
-              className={`px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition-colors cursor-pointer ${
+              className={`px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap btn-tactile cursor-pointer ${
                 selectedGroup === grp
                   ? 'bg-[#0B192C] text-white'
                   : 'bg-[#FAF7F2] text-slate-700 hover:bg-[#F3EFE6] border border-[#E6DFD1]'
@@ -568,13 +573,14 @@ export const SelectionView: React.FC<SelectionViewProps> = ({
                 type="button"
                 disabled={isDisabled}
                 aria-disabled={isDisabled}
+                onPointerDown={!isDisabled ? (e) => spawnTapRipple(e, 'gold') : undefined}
                 onClick={() => handlePickCategory(cat.id)}
-                className={`group rounded-2xl border overflow-hidden text-right gpu-interactive flex flex-col relative ${
+                className={`group rounded-2xl border overflow-hidden text-right btn-tactile flex flex-col relative ${
                   isLocked
                     ? 'bg-[#0B192C]/95 text-white border-[#C9A24D]/70 cursor-not-allowed'
                     : isDraftComplete
                       ? 'bg-white/60 border-[#E6DFD1] opacity-55 cursor-not-allowed'
-                      : 'bg-white border-[#E6DFD1] hover:border-[#C9A24D] cursor-pointer'
+                      : 'bg-white border-[#E6DFD1] hover:border-[#C9A24D] hover:shadow-[0_0_20px_rgba(201,162,77,0.28)] btn-ripple cursor-pointer'
                 }`}
               >
                 <div className="relative aspect-video w-full bg-[#0B192C] overflow-hidden">
@@ -598,7 +604,8 @@ export const SelectionView: React.FC<SelectionViewProps> = ({
                   <div className="absolute top-3 left-3 right-3 flex items-center justify-between gap-2">
                     {isLocked && ownerTeam ? (
                       <span
-                        className="px-2.5 py-1 rounded-lg text-white text-[11px] font-extrabold inline-flex items-center gap-1.5 shadow-lg border border-white/30"
+                        key={`locked-${cat.id}-${ownerTeam.id}`}
+                        className="animate-bounce-in px-2.5 py-1 rounded-lg text-white text-[11px] font-extrabold inline-flex items-center gap-1.5 shadow-lg border border-white/30"
                         style={{ backgroundColor: ownerColor }}
                       >
                         <Lock className="w-3 h-3 shrink-0" />
@@ -697,16 +704,27 @@ export const SelectionView: React.FC<SelectionViewProps> = ({
         <button
           type="button"
           disabled={!isDraftComplete || starting}
+          onPointerDown={(e) => {
+            if (isDraftComplete && !starting) spawnTapRipple(e, 'gold');
+          }}
           onClick={handleStartRound}
-          className="w-full sm:w-auto min-h-[48px] px-6 sm:px-8 py-3 bg-[#0B192C] hover:bg-[#13253E] disabled:opacity-40 disabled:cursor-not-allowed text-white font-display font-extrabold text-sm rounded-xl flex items-center justify-center gap-2.5 cursor-pointer whitespace-nowrap shadow-lg gpu-interactive"
+          className={`group w-full sm:w-auto min-h-[48px] px-6 sm:px-8 py-3 font-display font-extrabold text-sm rounded-xl flex items-center justify-center gap-2.5 whitespace-nowrap shadow-lg btn-tactile btn-ripple ${
+            isDraftComplete && !starting
+              ? 'bg-[#C9A24D] hover:bg-[#D9B768] hover:shadow-[0_0_25px_rgba(212,175,55,0.45)] text-[#0B192C] animate-gold-shimmer cursor-pointer'
+              : 'bg-[#0B192C] disabled:opacity-40 disabled:cursor-not-allowed text-white'
+          }`}
         >
-          <Sparkles className="w-4 h-4 text-[#C9A24D] shrink-0" />
+          <Sparkles
+            className={`w-4 h-4 shrink-0 transition-transform duration-300 group-hover:rotate-12 group-hover:scale-110 ${
+              isDraftComplete && !starting ? 'text-[#0B192C]' : 'text-[#C9A24D]'
+            }`}
+          />
           <span>
             {starting
               ? 'جاري سحب الـ 36 سؤالاً...'
               : `ابدأ المسابقة (${totalBoardQuestionsEstimate || totalRequiredCategories * 6} سؤالاً)`}
           </span>
-          <ArrowLeft className="w-4 h-4 shrink-0" />
+          <ArrowLeft className="w-4 h-4 shrink-0 transition-transform duration-200 group-hover:-translate-x-1" />
         </button>
       </div>
     </div>

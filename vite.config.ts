@@ -1,34 +1,11 @@
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import path from 'path';
-import { defineConfig, loadEnv } from 'vite';
+import { defineConfig } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
-function sanitizeEnvKey(val: string | undefined): string {
-  return String(val || '')
-    .replace(/[\u200B-\u200D\uFEFF\r\n\t]/g, '')
-    .trim()
-    .replace(/^["']|["']$/g, '')
-    .trim();
-}
-
-function looksLikeGoogleApiKey(key: string): boolean {
-  return /^AIza[0-9A-Za-z_-]{20,}$/.test(key) || /^AQ\.[0-9A-Za-z._-]{20,}$/.test(key);
-}
-
-export default defineConfig(({ mode }) => {
-  const env = loadEnv(mode, '.', '');
-  const geminiEnvKey = sanitizeEnvKey(env.GEMINI_API_KEY || process.env.GEMINI_API_KEY);
-  const viteEnvKey = sanitizeEnvKey(env.VITE_GEMINI_API_KEY || process.env.VITE_GEMINI_API_KEY);
-  const resolvedProcessGeminiKey = looksLikeGoogleApiKey(geminiEnvKey)
-    ? geminiEnvKey
-    : looksLikeGoogleApiKey(viteEnvKey)
-      ? viteEnvKey
-      : geminiEnvKey || viteEnvKey || '';
+export default defineConfig(() => {
   return {
-    define: {
-      'process.env.GEMINI_API_KEY': JSON.stringify(resolvedProcessGeminiKey),
-    },
     plugins: [
       react(),
       tailwindcss(),
@@ -158,7 +135,6 @@ export default defineConfig(({ mode }) => {
         'qrcode.react',
         'canvas-confetti',
         '@simplewebauthn/browser',
-        '@google/genai',
       ],
     },
     server: {

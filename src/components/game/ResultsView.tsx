@@ -2,6 +2,7 @@ import React, { useEffect } from 'react';
 import confetti from 'canvas-confetti';
 import { RotateCcw, Home, CheckCircle2, XCircle, SkipForward, Users } from 'lucide-react';
 import { CompetitionConfig, Team } from '../../types';
+import { spawnTapRipple } from '../../lib/ripple';
 import ChampionshipPodium from '../ChampionshipPodium';
 
 interface ResultsViewProps {
@@ -140,37 +141,40 @@ export const ResultsView: React.FC<ResultsViewProps> = ({
       <div className="flex flex-wrap items-center justify-center gap-3">
         <button
           type="button"
+          onPointerDown={(e) => spawnTapRipple(e, 'gold')}
           onClick={() => {
             playSound?.('intro');
             onNewGame();
           }}
-          className="w-full sm:w-auto min-h-[48px] px-6 sm:px-7 py-3.5 bg-[#0B192C] hover:bg-[#13253E] text-[#D9B768] font-display font-extrabold text-sm rounded-xl flex items-center justify-center gap-2 cursor-pointer shadow-lg gpu-interactive"
+          className="group w-full sm:w-auto min-h-[48px] px-6 sm:px-7 py-3.5 bg-[#0B192C] hover:bg-[#13253E] hover:shadow-[0_0_25px_rgba(212,175,55,0.35)] text-[#D9B768] font-display font-extrabold text-sm rounded-xl flex items-center justify-center gap-2 cursor-pointer shadow-lg btn-tactile btn-ripple"
         >
-          <RotateCcw className="w-4 h-4" />
+          <RotateCcw className="w-4 h-4 transition-transform duration-300 group-hover:-rotate-45" />
           <span>بدء مسابقة جديدة بأسئلة جديدة</span>
         </button>
 
         {competitionConfig.allowReplay !== false && (
           <button
             type="button"
+            onPointerDown={(e) => spawnTapRipple(e, 'gold')}
             onClick={() => {
               playSound?.('click');
               onReplaySameTeams();
             }}
-            className="w-full sm:w-auto min-h-[48px] px-6 py-3.5 bg-[#C9A24D] hover:bg-[#D9B768] text-[#0B192C] font-display font-extrabold text-sm rounded-xl flex items-center justify-center gap-2 cursor-pointer gpu-interactive"
+            className="group w-full sm:w-auto min-h-[48px] px-6 py-3.5 bg-[#C9A24D] hover:bg-[#D9B768] hover:shadow-[0_0_25px_rgba(212,175,55,0.45)] text-[#0B192C] font-display font-extrabold text-sm rounded-xl flex items-center justify-center gap-2 cursor-pointer btn-tactile animate-gold-shimmer btn-ripple"
           >
-            <RotateCcw className="w-4 h-4" />
+            <RotateCcw className="w-4 h-4 transition-transform duration-300 group-hover:-rotate-45" />
             <span>جولة جديدة بنفس الفريقين (أسئلة جديدة)</span>
           </button>
         )}
 
         <button
           type="button"
+          onPointerDown={(e) => spawnTapRipple(e, 'navy')}
           onClick={() => {
             playSound?.('click');
             onGoHome();
           }}
-          className="w-full sm:w-auto min-h-[48px] px-6 py-3.5 bg-white border border-[#E6DFD1] hover:bg-[#F3EFE6] text-[#0B192C] font-bold text-sm rounded-xl flex items-center justify-center gap-2 cursor-pointer gpu-interactive"
+          className="w-full sm:w-auto min-h-[48px] px-6 py-3.5 bg-white border border-[#E6DFD1] hover:bg-[#F3EFE6] text-[#0B192C] font-bold text-sm rounded-xl flex items-center justify-center gap-2 cursor-pointer btn-tactile btn-ripple"
         >
           <Home className="w-4 h-4 text-[#9B7729]" />
           <span>العودة للواجهة الرئيسية</span>

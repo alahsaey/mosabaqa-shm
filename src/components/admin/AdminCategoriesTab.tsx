@@ -25,6 +25,7 @@ import {
 } from 'lucide-react';
 import { ApprovedSource, Category, QuestionDifficulty, QuestionType, ScoringSettings } from '../../types';
 import { dataService, DBGroup, formatFriendlyArabicError, isNetworkOrOfflineError } from '../../lib/dataService';
+import { spawnTapRipple } from '../../lib/ripple';
 import { dispatchQuestionsPurgedEvent } from '../../lib/adminSessionGuard';
 import { authService } from '../../services/authService';
 import { twelverKnowledgeGenerator } from '../../services/twelverKnowledgeGenerator';
@@ -843,17 +844,21 @@ export const AdminCategoriesTab: React.FC<AdminCategoriesTabProps> = ({
           <button
             type="button"
             disabled={categories.length === 0 || regenBusy}
+            onPointerDown={(e) => {
+              if (categories.length > 0 && !regenBusy) spawnTapRipple(e, 'gold');
+            }}
             onClick={openBulkGeneratorModal}
-            className="px-4 sm:px-5 py-2.5 bg-[#C9A24D] hover:bg-[#D9B768] disabled:opacity-50 text-[#0B192C] text-xs font-extrabold rounded-xl flex items-center gap-2 shadow-sm cursor-pointer transition-colors"
+            className="group px-4 sm:px-5 py-2.5 bg-[#C9A24D] hover:bg-[#D9B768] hover:shadow-[0_0_25px_rgba(212,175,55,0.45)] disabled:opacity-50 text-[#0B192C] text-xs font-extrabold rounded-xl flex items-center gap-2 shadow-sm cursor-pointer btn-tactile animate-gold-shimmer btn-ripple"
           >
-            <Layers className="w-4 h-4 shrink-0" />
+            <Layers className="w-4 h-4 shrink-0 transition-transform duration-200 group-hover:scale-110" />
             <span>توليد أسئلة كافة الأقسام دفعة واحدة ✨</span>
           </button>
 
           <button
             type="button"
+            onPointerDown={(e) => spawnTapRipple(e, 'gold')}
             onClick={openNewModal}
-            className="px-5 py-2.5 bg-[#0B192C] hover:bg-[#13253E] text-white text-xs font-bold rounded-xl flex items-center gap-2 cursor-pointer"
+            className="px-5 py-2.5 bg-[#0B192C] hover:bg-[#13253E] text-white text-xs font-bold rounded-xl flex items-center gap-2 cursor-pointer btn-tactile btn-ripple"
           >
             <Plus className="w-4 h-4 text-[#C9A24D]" />
             <span>إضافة قسم جديد</span>
@@ -1073,15 +1078,18 @@ export const AdminCategoriesTab: React.FC<AdminCategoriesTabProps> = ({
                   <button
                     type="button"
                     disabled={regenBusy}
+                    onPointerDown={(e) => {
+                      if (!regenBusy) spawnTapRipple(e, 'gold');
+                    }}
                     onClick={() => {
                       setRegenMode('replace');
                       setRegenError(null);
                       setRegenTargetCat(cat);
                     }}
-                    className={`w-full px-3 py-2 rounded-xl disabled:opacity-50 text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                    className={`w-full px-3 py-2 rounded-xl disabled:opacity-50 text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer btn-tactile btn-ripple ${
                       totalCount === 0
-                        ? 'bg-[#C9A24D] hover:bg-[#D9B768] text-[#0B192C] shadow-sm'
-                        : 'bg-[#0B192C] hover:bg-[#13253E] text-[#F4D98E] border border-[#C9A24D]/40'
+                        ? 'bg-[#C9A24D] hover:bg-[#D9B768] hover:shadow-[0_0_20px_rgba(212,175,55,0.4)] text-[#0B192C] shadow-sm animate-gold-shimmer'
+                        : 'bg-[#0B192C] hover:bg-[#13253E] hover:shadow-[0_0_16px_rgba(201,162,77,0.28)] text-[#F4D98E] border border-[#C9A24D]/40'
                     }`}
                     title={
                       totalCount === 0
@@ -1719,8 +1727,11 @@ export const AdminCategoriesTab: React.FC<AdminCategoriesTabProps> = ({
               <button
                 type="button"
                 disabled={regenBusy}
+                onPointerDown={(e) => {
+                  if (!regenBusy) spawnTapRipple(e, 'gold');
+                }}
                 onClick={handleConfirmRegenerateCategoryQuestions}
-                className="px-5 py-2.5 rounded-xl bg-[#C9A24D] hover:bg-[#D9B768] disabled:opacity-50 text-[#0B192C] text-xs font-extrabold flex items-center gap-2 cursor-pointer"
+                className="px-5 py-2.5 rounded-xl bg-[#C9A24D] hover:bg-[#D9B768] hover:shadow-[0_0_25px_rgba(212,175,55,0.45)] disabled:opacity-50 text-[#0B192C] text-xs font-extrabold flex items-center gap-2 cursor-pointer btn-tactile animate-gold-shimmer btn-ripple"
               >
                 {regenBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Target className="w-4 h-4" />}
                 <span>{regenBusy ? 'جاري التوليد والحفظ...' : 'بدء التوليد الدقيق الآن'}</span>
@@ -1944,10 +1955,11 @@ export const AdminCategoriesTab: React.FC<AdminCategoriesTabProps> = ({
                   </button>
                   <button
                     type="button"
+                    onPointerDown={(e) => spawnTapRipple(e, 'gold')}
                     onClick={handleStartBulkGeneration}
-                    className="px-5 py-2.5 rounded-xl bg-[#C9A24D] hover:bg-[#D9B768] text-[#0B192C] text-xs font-extrabold flex items-center gap-2 cursor-pointer"
+                    className="group px-5 py-2.5 rounded-xl bg-[#C9A24D] hover:bg-[#D9B768] hover:shadow-[0_0_25px_rgba(212,175,55,0.45)] text-[#0B192C] text-xs font-extrabold flex items-center gap-2 cursor-pointer btn-tactile animate-gold-shimmer btn-ripple"
                   >
-                    <Sparkles className="w-4 h-4" />
+                    <Sparkles className="w-4 h-4 transition-transform duration-300 group-hover:rotate-12 group-hover:scale-110" />
                     <span>بدء التوليد المتسلسل الآن</span>
                   </button>
                 </>

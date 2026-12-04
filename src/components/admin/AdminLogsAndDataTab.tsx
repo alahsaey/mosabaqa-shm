@@ -53,6 +53,7 @@ import {
 } from '../../services/soundService';
 import {
   clearLocalGeminiApiKey,
+  fetchServerGeminiKeyDiagnostics,
   GeminiApiKeyDiagnostics,
   GeminiApiKeyTestResult,
   getGeminiKeyDiagnostics,
@@ -109,18 +110,26 @@ export const AdminLogsAndDataTab: React.FC<AdminLogsAndDataTabProps> = ({
   const [testingKey, setTestingKey] = useState(false);
   const [keyTestResult, setKeyTestResult] = useState<GeminiApiKeyTestResult | null>(null);
 
-  const refreshKeyDiagnostics = () => {
-    setKeyDiag(getGeminiKeyDiagnostics());
+  const refreshKeyDiagnostics = async () => {
+    const updated = await fetchServerGeminiKeyDiagnostics();
+    setKeyDiag(updated);
   };
+
+  useEffect(() => {
+    if (mode === 'general_settings') {
+      void fetchServerGeminiKeyDiagnostics().then(setKeyDiag);
+    }
+  }, [mode]);
 
   const handleTestActiveGeminiKey = async () => {
     if (testingKey) return;
     setTestingKey(true);
     setKeyTestResult(null);
-    refreshKeyDiagnostics();
     try {
       const result = await testActiveGeminiKey();
       setKeyTestResult(result);
+      const updated = await fetchServerGeminiKeyDiagnostics();
+      setKeyDiag(updated);
     } finally {
       setTestingKey(false);
     }
@@ -128,7 +137,7 @@ export const AdminLogsAndDataTab: React.FC<AdminLogsAndDataTabProps> = ({
 
   const handleClearLocalGeminiKey = async () => {
     const removed = clearLocalGeminiApiKey();
-    const updated = getGeminiKeyDiagnostics();
+    const updated = await fetchServerGeminiKeyDiagnostics();
     setKeyDiag(updated);
     setKeyTestResult(null);
     setNotice(
@@ -735,6 +744,7 @@ export const AdminLogsAndDataTab: React.FC<AdminLogsAndDataTabProps> = ({
                       soundService.play(cat.previewSound, {
                         customUrl: customUrlForCat,
                         volume: pct > 0 ? pct / 100 : 0.6,
+                        manualTest: true,
                       })
                     }
                     className="px-2.5 py-1 rounded-lg bg-white border border-[#E6DFD1] hover:bg-[#0B192C] hover:text-[#D9B768] text-xs font-bold cursor-pointer shrink-0 transition-colors"
@@ -821,7 +831,13 @@ export const AdminLogsAndDataTab: React.FC<AdminLogsAndDataTabProps> = ({
                   />
                   <button
                     type="button"
-                    onClick={() => soundService.play(item.test, { customUrl: item.val, volume: item.vol || 0.7 })}
+                    onClick={() =>
+                      soundService.play(item.test, {
+                        customUrl: item.val,
+                        volume: item.vol || 0.7,
+                        manualTest: true,
+                      })
+                    }
                     className="px-3 py-2 rounded-xl bg-[#FAF7F2] border border-[#E6DFD1] text-xs font-bold cursor-pointer"
                   >
                     تجربة
@@ -914,7 +930,7 @@ export const AdminLogsAndDataTab: React.FC<AdminLogsAndDataTabProps> = ({
               مفاتيح Google الرسمية تبدأ عادةً بـ <code dir="ltr" className="font-bold">AIza...</code> أو <code dir="ltr" className="font-bold">AQ....</code> ويزيد طولها عن 35 حرفاً.
               {keyDiag.source !== 'localStorage' && (
                 <>
-                  {' '}بما أن هذه القيمة مخزّنة في <strong>متغيرات البيئة</strong> وليست في المتصفح، فإن زر الحذف المحلي معطل؛ لتغييرها افتح <strong>Settings &gt; Secrets</strong> في AI Studio (أو <strong>Environment Variables</strong> في Cloudflare Pages) واحذف أو استبدل قيمة <code dir="ltr" className="font-bold">VITE_GEMINI_API_KEY</code> بمفتاح Gemini الصحيح ثم أعد التشغيل أو النشر.
+                  {' '}لتحديث المفتاح افتح <strong>Settings &gt; Secrets</strong> وعدّل قيمة <code dir="ltr" className="font-bold">GEMINI_API_KEY</code> بمفتاح Gemini الصحيح ثم أعد التشغيل.
                 </>
               )}
             </p>
@@ -985,7 +1001,7 @@ export const AdminLogsAndDataTab: React.FC<AdminLogsAndDataTabProps> = ({
             </div>
             {!keyTestResult.ok && (
               <p className="text-[11px] text-rose-800 leading-relaxed pt-1">
-                تأكد من صلاحية المفتاح في <strong>Settings &gt; Secrets</strong> أو في إعدادات <strong>Cloudflare Pages (VITE_GEMINI_API_KEY)</strong> مع عدم وجود قيود تمنع نطاق موقعك، وإذا كان هناك مفتاح قديم في المتصفح فاضغط زر «حذف المفتاح المحلي والاعتماد على متغيرات البيئة».
+                تأكد من صلاحية المفتاح <code dir="ltr">GEMINI_API_KEY</code> في <strong>Settings &gt; Secrets</strong> ثم أعد المحاولة.
               </p>
             )}
           </div>

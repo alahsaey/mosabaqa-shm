@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   BookOpen,
   Plus,
@@ -23,6 +23,7 @@ import { ApprovedSource, ApprovedSourceType, Category } from '../types';
 import { dataService } from '../lib/dataService';
 import {
   clearLocalGeminiApiKey,
+  fetchServerGeminiKeyDiagnostics,
   GeminiApiKeyDiagnostics,
   GeminiApiKeyTestResult,
   getGeminiKeyDiagnostics,
@@ -108,14 +109,19 @@ export const ReferenceBankManager: React.FC<ReferenceBankManagerProps> = ({
   const [testingKey, setTestingKey] = useState(false);
   const [keyTestResult, setKeyTestResult] = useState<GeminiApiKeyTestResult | null>(null);
 
+  useEffect(() => {
+    void fetchServerGeminiKeyDiagnostics().then(setKeyDiag);
+  }, []);
+
   const handleTestKeyNow = async () => {
     if (testingKey) return;
     setTestingKey(true);
     setKeyTestResult(null);
-    setKeyDiag(getGeminiKeyDiagnostics());
     try {
       const res = await testActiveGeminiKey();
       setKeyTestResult(res);
+      const updated = await fetchServerGeminiKeyDiagnostics();
+      setKeyDiag(updated);
     } finally {
       setTestingKey(false);
     }
@@ -123,12 +129,12 @@ export const ReferenceBankManager: React.FC<ReferenceBankManagerProps> = ({
 
   const handleClearStaleLocalKey = async () => {
     const removed = clearLocalGeminiApiKey();
-    const updated = getGeminiKeyDiagnostics();
+    const updated = await fetchServerGeminiKeyDiagnostics();
     setKeyDiag(updated);
     setKeyTestResult(null);
     setNotice(
       removed
-        ? 'تم حذف المفتاح المحلي القديم والرجوع للاعتماد المباشر على متغيرات البيئة.'
+        ? 'تم حذف المفتاح المحلي القديم والرجوع للاعتماد المباشر على متغيرات البيئة في الخادم.'
         : 'لا يوجد مفتاح محلي مخزن حالياً.'
     );
   };
@@ -303,7 +309,7 @@ export const ReferenceBankManager: React.FC<ReferenceBankManagerProps> = ({
                 حالة محرك التوليد (Gemini 3.8 Flash)
               </h3>
               <p className="text-[11px] text-slate-500">
-                يعتمد المحرك على المفتاح المضبوط في متغيرات البيئة الآمنة (Settings &gt; Secrets أو VITE_GEMINI_API_KEY)
+                يعتمد المحرك على المفتاح المضبوط على الخادم في (Settings &gt; Secrets — GEMINI_API_KEY)
               </p>
             </div>
           </div>
@@ -339,7 +345,7 @@ export const ReferenceBankManager: React.FC<ReferenceBankManagerProps> = ({
 
         {keyDiag.hasKey && !keyDiag.isValidKeyFormat && (
           <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-950 text-xs leading-relaxed break-words">
-            <strong>تنبيه:</strong> القيمة الحالية (<code dir="ltr">{keyDiag.maskedKey}</code> — {keyDiag.keyLength} حرفاً) ليست مفتاح Google Gemini API صالحاً. حدّث <code dir="ltr">VITE_GEMINI_API_KEY</code> في <strong>Settings &gt; Secrets</strong> أو إعدادات Cloudflare Pages بمفتاح يبدأ بـ <code dir="ltr">AIza</code> أو <code dir="ltr">AQ.</code>.
+            <strong>تنبيه:</strong> القيمة الحالية (<code dir="ltr">{keyDiag.maskedKey}</code> — {keyDiag.keyLength} حرفاً) ليست مفتاح Google Gemini API صالحاً. حدّث <code dir="ltr">GEMINI_API_KEY</code> في <strong>Settings &gt; Secrets</strong> بمفتاح يبدأ بـ <code dir="ltr">AIza</code> أو <code dir="ltr">AQ.</code>.
           </div>
         )}
 
@@ -389,7 +395,7 @@ export const ReferenceBankManager: React.FC<ReferenceBankManagerProps> = ({
             </div>
             {!keyTestResult.ok && (
               <p className="text-[11px] text-rose-800 leading-relaxed">
-                حدّث مفتاح Gemini في لوحة <strong>Settings &gt; Secrets</strong> أو في متغيرات بيئة استضافة Cloudflare Pages تحت اسم <code dir="ltr">VITE_GEMINI_API_KEY</code> ثم أعد البناء والنشر.
+                حدّث مفتاح <code dir="ltr">GEMINI_API_KEY</code> في لوحة <strong>Settings &gt; Secrets</strong> ثم أعد المحاولة.
               </p>
             )}
           </div>

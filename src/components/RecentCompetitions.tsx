@@ -23,10 +23,9 @@ interface RecentCompetitionsProps {
   onBack: () => void;
   isAdmin: boolean;
   currentUserId?: string;
-  playSound?: (type: 'correct' | 'wrong' | 'victory' | 'intro' | 'click') => void;
 }
 
-export default function RecentCompetitions({ onBack, isAdmin, currentUserId, playSound }: RecentCompetitionsProps) {
+export default function RecentCompetitions({ onBack, isAdmin, currentUserId }: RecentCompetitionsProps) {
   const [sessions, setSessions] = useState<DBGameSession[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
@@ -143,7 +142,7 @@ export default function RecentCompetitions({ onBack, isAdmin, currentUserId, pla
               />
             </div>
             <button 
-              onClick={() => { playSound?.('click'); onBack(); }}
+              onClick={onBack}
               className="flex items-center gap-2 px-5 py-3 bg-slate-100 text-slate-600 font-black rounded-2xl hover:bg-slate-200 transition-all border border-slate-200"
             >
               <ArrowLeft className="w-4 h-4" />

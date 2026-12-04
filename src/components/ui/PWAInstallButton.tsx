@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Download, Share, PlusSquare, X, Smartphone } from 'lucide-react';
 import { usePWAInstall } from '../../hooks/usePWAInstall';
 import { BRAND_ASSETS } from '../../lib/assets';
+import { spawnTapRipple } from '../../lib/ripple';
 import { isValidCustomLogoUrl } from '../../services/pwaBrandingService';
 
 interface PWAInstallButtonProps {
@@ -41,7 +42,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
           type="button"
           onClick={handleClick}
           title="تثبيت التطبيق على الجهاز"
-          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-bold bg-white/10 hover:bg-white/20 text-[#D9B768] border border-[#C9A24D]/40 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-bold bg-white/10 hover:bg-white/20 text-[#D9B768] border border-[#C9A24D]/40 btn-tactile active:scale-90 whitespace-nowrap shrink-0 cursor-pointer"
         >
           <Download className="w-3.5 h-3.5" />
           <span className="hidden sm:inline">تثبيت التطبيق</span>
@@ -49,8 +50,9 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
       ) : (
         <button
           type="button"
+          onPointerDown={(e) => spawnTapRipple(e, 'navy')}
           onClick={handleClick}
-          className="w-full py-3 px-4 rounded-xl bg-[#FAF7F2] hover:bg-[#F3EFE6] border border-[#C9A24D]/60 text-[#0B192C] text-xs font-bold flex items-center justify-center gap-2 cursor-pointer transition-colors"
+          className="w-full py-3 px-4 rounded-xl bg-[#FAF7F2] hover:bg-[#F3EFE6] border border-[#C9A24D]/60 text-[#0B192C] text-xs font-bold flex items-center justify-center gap-2 cursor-pointer btn-tactile btn-ripple"
         >
           <Smartphone className="w-4 h-4 text-[#9B7729]" />
           <span>تثبيت التطبيق على الشاشة الرئيسية بأيقونة الشعار المعتمد</span>
