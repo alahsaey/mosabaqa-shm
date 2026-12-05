@@ -395,7 +395,7 @@ export const AdminCategoriesTab: React.FC<AdminCategoriesTabProps> = ({
 
       let succeeded = false;
       let lastCatError: any = null;
-      const maxAttempts = 3; // 1 initial attempt + 2 automatic retries
+      const maxAttempts = 2; // 1 initial attempt + 1 automatic retry (server also falls back across models)
 
       for (let attempt = 0; attempt < maxAttempts; attempt++) {
         if (bulkCancelRef.current) break;
@@ -404,7 +404,7 @@ export const AdminCategoriesTab: React.FC<AdminCategoriesTabProps> = ({
           setBulkSubStatus(
             attempt === 0
               ? `جاري توليد 9 أسئلة مركّزة لقسم «${cat.name}» (3×20 + 3×40 + 3×60 نقطة)...`
-              : `إعادة المحاولة التلقائية (${attempt}/2) لقسم «${cat.name}»...`
+              : `إعادة المحاولة التلقائية (${attempt}/1) لقسم «${cat.name}»...`
           );
 
           const existingList = (cat.questions || []).map((q) => q.text);
@@ -470,16 +470,20 @@ export const AdminCategoriesTab: React.FC<AdminCategoriesTabProps> = ({
             rawErrStr.includes('vite_gemini_api_key') ||
             rawErrStr.includes('غير مضبوط') ||
             rawErrStr.includes('401') ||
-            rawErrStr.includes('انتهت صلاحية الجلسة');
+            rawErrStr.includes('انتهت صلاحية الجلسة') ||
+            rawErrStr.includes('429') ||
+            rawErrStr.includes('resource_exhausted') ||
+            rawErrStr.includes('exceeded your current quota') ||
+            rawErrStr.includes('استنفاد حصة');
 
           if (isFatalKeyOrSessionError) {
             break;
           }
 
           if (attempt < maxAttempts - 1 && !bulkCancelRef.current) {
-            const retryWaitMs = 2500 * (attempt + 1);
+            const retryWaitMs = 3500;
             setBulkSubStatus(
-              `تعثر قسم «${cat.name}»، سيتم إعادة المحاولة تلقائياً (${attempt + 1}/2) خلال ${(retryWaitMs / 1000).toFixed(1)} ث...`
+              `تعثر قسم «${cat.name}»، سيتم إعادة المحاولة تلقائياً خلال ${(retryWaitMs / 1000).toFixed(1)} ث...`
             );
             const waitRes = await waitWithPauseAndCancel(retryWaitMs);
             if (waitRes === 'cancelled') break;
@@ -492,7 +496,7 @@ export const AdminCategoriesTab: React.FC<AdminCategoriesTabProps> = ({
       if (!succeeded) {
         const errMsg = formatFriendlyArabicError(
           lastCatError,
-          `تعذر توليد أسئلة قسم «${cat.name}» بعد 3 محاولات.`
+          `تعذر توليد أسئلة قسم «${cat.name}».`
         );
         failedAccumulator.push({
           categoryId: cat.id,
@@ -517,17 +521,21 @@ export const AdminCategoriesTab: React.FC<AdminCategoriesTabProps> = ({
           fatalLower.includes('vite_gemini_api_key') ||
           fatalLower.includes('غير مضبوط') ||
           fatalLower.includes('401') ||
-          fatalLower.includes('انتهت صلاحية الجلسة')
+          fatalLower.includes('انتهت صلاحية الجلسة') ||
+          fatalLower.includes('429') ||
+          fatalLower.includes('resource_exhausted') ||
+          fatalLower.includes('exceeded your current quota') ||
+          fatalLower.includes('استنفاد حصة')
         ) {
           setBulkConfigError(errMsg);
           break;
         }
       }
 
-      // 2-second safe rate-limit gap before moving to next category
+      // 4.5-second safe rate-limit gap before moving to next category
       if (idx < targetCategories.length - 1 && !bulkCancelRef.current) {
-        setBulkSubStatus('استراحة حماية ذكية (2 ثانية) قبل القسم التالي لمنع تجاوز حدود Gemini API...');
-        const cooldownRes = await waitWithPauseAndCancel(2000);
+        setBulkSubStatus('استراحة حماية ذكية (4.5 ثانية) قبل القسم التالي لمنع تجاوز حدود Gemini API...');
+        const cooldownRes = await waitWithPauseAndCancel(4500);
         if (cooldownRes === 'cancelled') break;
       }
     }

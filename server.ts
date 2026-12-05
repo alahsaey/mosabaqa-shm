@@ -650,17 +650,27 @@ function isToolWithSchemaUnsupportedError(err: any): boolean {
   );
 }
 
+function isQuotaOrRateLimitError(err: any): boolean {
+  const status = err?.status ?? err?.code ?? err?.error?.code;
+  const msg = String(err?.message || err || "").toLowerCase();
+  return (
+    status === 429 ||
+    msg.includes("429") ||
+    msg.includes("resource_exhausted") ||
+    msg.includes("exceeded your current quota") ||
+    msg.includes("quota")
+  );
+}
+
 function isRetryableGeminiError(err: any): boolean {
+  if (isQuotaOrRateLimitError(err)) return false;
   const status = err?.status ?? err?.code ?? err?.error?.code;
   const msg = String(err?.message || err || "").toLowerCase();
   return (
     status === 503 ||
-    status === 429 ||
     status === 500 ||
     msg.includes("503") ||
-    msg.includes("429") ||
     msg.includes("unavailable") ||
-    msg.includes("resource_exhausted") ||
     msg.includes("high demand") ||
     msg.includes("overloaded") ||
     msg.includes("econnreset") ||
@@ -695,10 +705,7 @@ function isGeminiKeyError(err: any): boolean {
 
 function getGeminiHttpStatus(err: any): number {
   if (isGeminiKeyError(err)) return 503;
-  const msg = String(err?.message || err || "").toLowerCase();
-  if (err?.status === 429 || msg.includes("429") || msg.includes("resource_exhausted") || msg.includes("quota")) {
-    return 429;
-  }
+  if (isQuotaOrRateLimitError(err)) return 429;
   if (isRetryableGeminiError(err)) return 503;
   return 500;
 }
@@ -707,8 +714,8 @@ function formatGeminiErrorMessage(err: any): string {
   const raw = String(err?.message || err || "").trim();
   const lower = raw.toLowerCase();
   const detailSuffix = raw ? ` (${raw.slice(0, 220)})` : "";
-  if (lower.includes("429") || lower.includes("quota") || lower.includes("resource_exhausted")) {
-    return `تم تجاوز حد الطلبات المؤقت لواجهة الذكاء الاصطناعي. يرجى الانتظار قليلاً ثم إعادة المحاولة.${detailSuffix}`;
+  if (isQuotaOrRateLimitError(err)) {
+    return "تم استنفاد حصة الطلبات الحالية لواجهة Gemini API (429 / RESOURCE_EXHAUSTED). يرجى الانتظار دقيقة ثم إعادة المحاولة، أو اختيار مفتاح API بباقة مدفوعة من لوحة Settings > Secrets لرفع الحد اليومي واللحظي للطلبات.";
   }
   if (lower.includes("503") || lower.includes("unavailable") || lower.includes("high demand") || lower.includes("overloaded")) {
     return `خدمة الذكاء الاصطناعي تشهد ضغطاً مؤقتاً حالياً (503). يرجى إعادة المحاولة بعد بضع ثوانٍ.${detailSuffix}`;
@@ -722,11 +729,14 @@ function formatGeminiErrorMessage(err: any): string {
   return raw ? `تعذر إتمام طلب الذكاء الاصطناعي: ${raw.slice(0, 240)}` : "حدث خطأ أثناء الاتصال بخدمة الذكاء الاصطناعي.";
 }
 
+const modelQuotaCooldownUntil = new Map<string, number>();
+const MODEL_QUOTA_COOLDOWN_MS = 60_000;
+
 async function callGeminiWithRetry<T>(
   fn: () => Promise<T>,
   options?: { maxRetries?: number; onRetry?: (attempt: number, maxRetries: number) => void }
 ): Promise<T> {
-  const maxRetries = options?.maxRetries ?? 3;
+  const maxRetries = options?.maxRetries ?? 2;
   let lastError: any;
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
     try {
@@ -737,8 +747,8 @@ async function callGeminiWithRetry<T>(
         throw err;
       }
       const backoffMs = 1500 * Math.pow(2, attempt) + Math.floor(Math.random() * 450);
-      console.warn(
-        `[GEMINI RETRY] Attempt ${attempt + 1}/${maxRetries} failed (${err?.status || err?.message || "transient"}). Retrying in ${backoffMs}ms...`
+      console.info(
+        `[GEMINI RETRY] Attempt ${attempt + 1}/${maxRetries} transient failure (${err?.status || "retryable"}). Retrying in ${backoffMs}ms...`
       );
       options?.onRetry?.(attempt + 1, maxRetries);
       await new Promise((resolve) => setTimeout(resolve, backoffMs));
@@ -752,21 +762,37 @@ async function generateContentWithModelFallbackMeta(
   paramsBuilder: (modelName: string) => any,
   options?: { maxRetries?: number; preferredModels?: string[] }
 ): Promise<{ response: any; modelUsed: string }> {
-  const preferredModels = options?.preferredModels?.length ? options.preferredModels : SERVER_GEMINI_MODELS;
-  const maxRetries = options?.maxRetries ?? 2;
+  const baseModels = options?.preferredModels?.length ? options.preferredModels : SERVER_GEMINI_MODELS;
+  const now = Date.now();
+  const readyModels = baseModels.filter((m) => (modelQuotaCooldownUntil.get(m) || 0) <= now);
+  const coolingModels = baseModels
+    .filter((m) => (modelQuotaCooldownUntil.get(m) || 0) > now)
+    .sort((a, b) => (modelQuotaCooldownUntil.get(a) || 0) - (modelQuotaCooldownUntil.get(b) || 0));
+  const candidateModels = readyModels.length > 0 ? readyModels : coolingModels.slice(0, 1);
+
+  const maxRetries = options?.maxRetries ?? 1;
   let lastError: any;
-  for (let i = 0; i < preferredModels.length; i++) {
-    const modelName = preferredModels[i];
+  for (let i = 0; i < candidateModels.length; i++) {
+    const modelName = candidateModels[i];
     try {
       const response = await callGeminiWithRetry(() => ai.models.generateContent(paramsBuilder(modelName)), {
         maxRetries,
       });
+      modelQuotaCooldownUntil.delete(modelName);
       return { response, modelUsed: modelName };
     } catch (err: any) {
       lastError = err;
-      const canFallback = i < preferredModels.length - 1 && isModelNotFoundError(err);
+      const isQuota = isQuotaOrRateLimitError(err);
+      if (isQuota) {
+        modelQuotaCooldownUntil.set(modelName, Date.now() + MODEL_QUOTA_COOLDOWN_MS);
+      }
+      const canFallback =
+        i < candidateModels.length - 1 &&
+        (isModelNotFoundError(err) || isQuota || isRetryableGeminiError(err));
       if (canFallback) {
-        console.warn(`[GEMINI FALLBACK] Model "${modelName}" unavailable, trying "${preferredModels[i + 1]}"...`);
+        console.info(
+          `[GEMINI FALLBACK] Model "${modelName}" returned ${isQuota ? "429 quota limit" : err?.status || "error"}; switching to "${candidateModels[i + 1]}".`
+        );
         continue;
       }
       throw err;
@@ -2642,6 +2668,8 @@ ${corpusParts.length > 0 ? `\nنصوص مراجع القسم المعتمدة ل
         console.info(
           "[AI GENERATE] Gemini API key rejected (API_KEY_INVALID / PERMISSION_DENIED). Update GEMINI_API_KEY in Settings > Secrets."
         );
+      } else if (isQuotaOrRateLimitError(err)) {
+        console.info("[AI GENERATE] Gemini API quota limit reached (429 / RESOURCE_EXHAUSTED).");
       } else {
         console.warn("[AI GENERATE] warning:", err?.message || err);
       }
