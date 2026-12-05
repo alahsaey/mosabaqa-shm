@@ -567,15 +567,26 @@ function sanitizeServerGeminiKey(raw: unknown): string {
   return cleaned;
 }
 
+function isManagedServerProxyKey(raw: unknown): boolean {
+  const clean = sanitizeServerGeminiKey(raw);
+  if (clean.length < 16) return false;
+  return /^__AISTUDIO/i.test(clean) || /^__[A-Z0-9_]{12,}__$/.test(clean);
+}
+
 function looksLikeGoogleApiKeyServer(raw: unknown): boolean {
   const clean = sanitizeServerGeminiKey(raw);
   if (!clean) return false;
-  return /^AIza[0-9A-Za-z_-]{20,}$/.test(clean) || /^AQ\.[0-9A-Za-z._-]{20,}$/.test(clean);
+  return (
+    isManagedServerProxyKey(clean) ||
+    /^AIza[0-9A-Za-z_-]{20,}$/.test(clean) ||
+    /^AQ\.[0-9A-Za-z._-]{20,}$/.test(clean)
+  );
 }
 
 function maskServerGeminiKey(key: string): string {
   const clean = sanitizeServerGeminiKey(key);
   if (!clean) return "غير مضبوط";
+  if (isManagedServerProxyKey(clean)) return "مُدار تلقائياً عبر الخادم (نشط)";
   if (clean.length > 12) return `${clean.slice(0, 8)}...${clean.slice(-4)}`;
   if (clean.length > 4) return `${clean.slice(0, 4)}...${clean.slice(-2)}`;
   return "****";
@@ -585,6 +596,7 @@ function getServerGeminiKeyInfo() {
   const raw = String(process.env.GEMINI_API_KEY ?? "");
   const clean = sanitizeServerGeminiKey(raw);
   const hasKey = Boolean(clean);
+  const managedProxy = isManagedServerProxyKey(clean);
   const isValidKeyFormat = looksLikeGoogleApiKeyServer(clean);
   return {
     key: clean,
@@ -592,14 +604,20 @@ function getServerGeminiKeyInfo() {
       hasKey,
       isValidKeyFormat,
       source: hasKey ? ("process_env" as const) : ("none" as const),
-      sourceLabel: hasKey
-        ? "الخادم — متغير البيئة الآمن (GEMINI_API_KEY)"
-        : "غير مضبوط على الخادم (Settings > Secrets / GEMINI_API_KEY)",
+      sourceLabel: !hasKey
+        ? "غير مضبوط على الخادم (Settings > Secrets / GEMINI_API_KEY)"
+        : managedProxy
+          ? "الخادم — مفتاح مُدار تلقائياً (Settings > Secrets)"
+          : "الخادم — متغير البيئة الآمن (GEMINI_API_KEY)",
       maskedKey: maskServerGeminiKey(clean),
       keyLength: clean.length,
       hasLocalOverride: false,
       hasEnvFallback: hasKey,
-      envSourceLabel: hasKey ? "متغير البيئة على الخادم (GEMINI_API_KEY)" : null,
+      envSourceLabel: hasKey
+        ? managedProxy
+          ? "مفتاح الخادم المُدار تلقائياً (GEMINI_API_KEY)"
+          : "متغير البيئة على الخادم (GEMINI_API_KEY)"
+        : null,
       hadWhitespaceOrQuotes: Boolean(raw && raw !== clean),
     },
   };
@@ -2101,18 +2119,6 @@ async function startServer() {
         maskedKey: diag.maskedKey,
         message:
           "لا يوجد مفتاح GEMINI_API_KEY مضبوط على الخادم حالياً. يرجى إضافته في Settings > Secrets ثم إعادة التشغيل.",
-      });
-    }
-
-    if (!diag.isValidKeyFormat) {
-      return res.json({
-        ok: false,
-        latencyMs: 0,
-        model: PRIMARY_GEMINI_MODEL,
-        source: diag.source,
-        sourceLabel: diag.sourceLabel,
-        maskedKey: diag.maskedKey,
-        message: `القيمة المضبوطة في ${diag.sourceLabel} (${diag.maskedKey} — ${diag.keyLength} حرفاً) ليست مفتاح Google Gemini API صالحاً (مفاتيح Google تبدأ بـ AIza أو AQ.). يرجى تحديث GEMINI_API_KEY من Settings > Secrets.`,
       });
     }
 
